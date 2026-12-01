@@ -1,0 +1,11 @@
+# Non-secret configuration, consumed by the Deployment with envFrom.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "app.name" . }}
+  labels:
+    {{- include "app.labels" (dict "root" $ "name" (include "app.name" .) "component" .Values.component) | nindent 4 }}
+data:
+  {{- range $key, $value := .Values.env }}
+  {{ $key }}: {{ $value | toString | quote }}
+  {{- end }}

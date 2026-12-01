@@ -1,0 +1,23 @@
+import type { MessageEventRepository } from '../../domain/repositories/MessageEventRepository';
+import type { ModelUsageRepository } from '../../domain/repositories/ModelUsageRepository';
+import type { StatusEventRepository } from '../../domain/repositories/StatusEventRepository';
+import type { EventHandler } from './EventHandler';
+import { RoutedHandler } from './RoutedHandler';
+import { StatusHandler } from './StatusHandler';
+import { UsageHandler } from './UsageHandler';
+
+export interface HandlerDeps {
+  messageEvents: MessageEventRepository;
+  statusEvents: StatusEventRepository;
+  usageEvents: ModelUsageRepository;
+  now: () => Date;
+}
+
+/** `type@schemaVersion` to handler. New event types register here, nowhere else. */
+export function createHandlerRegistry(deps: HandlerDeps): Record<string, EventHandler> {
+  return {
+    'message.routed@1': new RoutedHandler(deps.messageEvents, deps.now),
+    'message.status@1': new StatusHandler(deps.statusEvents, deps.now),
+    'model.usage@1': new UsageHandler(deps.usageEvents, deps.now),
+  };
+}

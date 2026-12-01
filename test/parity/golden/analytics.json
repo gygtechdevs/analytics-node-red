@@ -1,0 +1,592 @@
+{
+  "now": "2026-05-31T10:00:00.000Z",
+  "seeds": {
+    "empty": [],
+    "full": [
+      {
+        "occurredAt": "2026-05-10T10:00:00.000Z",
+        "channel": "whatsapp",
+        "channelName": "Support line",
+        "conversationId": "0000000000000000000000000000000000000000000000000000000000000001",
+        "intent": "plazo fijo",
+        "matched": true,
+        "tags": [
+          "Inversiones",
+          "Ahorro"
+        ],
+        "routedStep": "/stepin/pf",
+        "outcome": "ok",
+        "nodeRedStatus": 200,
+        "durationMs": 120
+      },
+      {
+        "occurredAt": "2026-05-10T11:00:00.000Z",
+        "channel": "whatsapp",
+        "channelName": "Support line",
+        "conversationId": "0000000000000000000000000000000000000000000000000000000000000001",
+        "intent": "plazo fijo",
+        "matched": true,
+        "tags": [
+          "Inversiones"
+        ],
+        "routedStep": "/stepin/pf",
+        "outcome": "ok",
+        "nodeRedStatus": 200,
+        "durationMs": 120
+      },
+      {
+        "occurredAt": "2026-05-11T09:00:00.000Z",
+        "channel": "web",
+        "channelName": "Web chat",
+        "conversationId": "0000000000000000000000000000000000000000000000000000000000000002",
+        "intent": null,
+        "matched": false,
+        "tags": [],
+        "routedStep": null,
+        "outcome": "no_intent",
+        "nodeRedStatus": 200,
+        "durationMs": 120
+      },
+      {
+        "occurredAt": "2026-05-11T09:30:00.000Z",
+        "channel": "web",
+        "channelName": "Web chat",
+        "conversationId": "0000000000000000000000000000000000000000000000000000000000000003",
+        "intent": "plazo fijo",
+        "matched": true,
+        "tags": [
+          "Ahorro"
+        ],
+        "routedStep": "/stepin/pf",
+        "outcome": "error",
+        "nodeRedStatus": 500,
+        "durationMs": 120
+      },
+      {
+        "occurredAt": "2026-05-06T09:30:00.000Z",
+        "channel": "whatsapp",
+        "channelName": "Support line",
+        "conversationId": "0000000000000000000000000000000000000000000000000000000000000009",
+        "intent": "plazo fijo",
+        "matched": true,
+        "tags": [
+          "Inversiones"
+        ],
+        "routedStep": "/stepin/pf",
+        "outcome": "ok",
+        "nodeRedStatus": 200,
+        "durationMs": 120
+      }
+    ],
+    "window": [
+      {
+        "occurredAt": "2026-05-02T00:00:00.000Z",
+        "channel": "whatsapp",
+        "channelName": "Support line",
+        "conversationId": "0000000000000000000000000000000000000000000000000000000000000001",
+        "intent": "plazo fijo",
+        "matched": true,
+        "tags": [
+          "Inversiones"
+        ],
+        "routedStep": "/stepin/pf",
+        "outcome": "ok",
+        "nodeRedStatus": 200,
+        "durationMs": 120
+      },
+      {
+        "occurredAt": "2026-05-01T23:59:59.000Z",
+        "channel": "whatsapp",
+        "channelName": "Support line",
+        "conversationId": "0000000000000000000000000000000000000000000000000000000000000001",
+        "intent": "plazo fijo",
+        "matched": true,
+        "tags": [
+          "Inversiones"
+        ],
+        "routedStep": "/stepin/pf",
+        "outcome": "ok",
+        "nodeRedStatus": 200,
+        "durationMs": 120
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "summary empty data",
+      "seed": "empty",
+      "auth": true,
+      "url": "/analytics/summary?from=2026-05-10&to=2026-05-14",
+      "status": 200,
+      "body": {
+        "totalMessages": 0,
+        "uniqueConversations": 0,
+        "matchedRate": 0,
+        "errorRate": 0,
+        "previousPeriod": {
+          "totalMessages": 0,
+          "deltaPct": null
+        }
+      }
+    },
+    {
+      "name": "summary full data",
+      "seed": "full",
+      "auth": true,
+      "url": "/analytics/summary?from=2026-05-10&to=2026-05-14",
+      "status": 200,
+      "body": {
+        "totalMessages": 4,
+        "uniqueConversations": 3,
+        "matchedRate": 0.75,
+        "errorRate": 0.25,
+        "previousPeriod": {
+          "totalMessages": 1,
+          "deltaPct": 300
+        }
+      }
+    },
+    {
+      "name": "summary without auth",
+      "seed": "empty",
+      "auth": false,
+      "url": "/analytics/summary",
+      "status": 401,
+      "body": {
+        "message": "Unauthorized"
+      }
+    },
+    {
+      "name": "by-channel empty data",
+      "seed": "empty",
+      "auth": true,
+      "url": "/analytics/by-channel?from=2026-05-10&to=2026-05-14",
+      "status": 200,
+      "body": []
+    },
+    {
+      "name": "by-channel full data",
+      "seed": "full",
+      "auth": true,
+      "url": "/analytics/by-channel?from=2026-05-10&to=2026-05-14",
+      "status": 200,
+      "body": [
+        {
+          "channel": "web",
+          "channelName": "Web chat",
+          "messages": 2,
+          "conversations": 2
+        },
+        {
+          "channel": "whatsapp",
+          "channelName": "Support line",
+          "messages": 2,
+          "conversations": 1
+        }
+      ]
+    },
+    {
+      "name": "by-channel without auth",
+      "seed": "empty",
+      "auth": false,
+      "url": "/analytics/by-channel",
+      "status": 401,
+      "body": {
+        "message": "Unauthorized"
+      }
+    },
+    {
+      "name": "top-tags empty data",
+      "seed": "empty",
+      "auth": true,
+      "url": "/analytics/top-tags?from=2026-05-10&to=2026-05-14",
+      "status": 200,
+      "body": []
+    },
+    {
+      "name": "top-tags full data",
+      "seed": "full",
+      "auth": true,
+      "url": "/analytics/top-tags?from=2026-05-10&to=2026-05-14",
+      "status": 200,
+      "body": [
+        {
+          "tag": "Ahorro",
+          "count": 2,
+          "pct": 50
+        },
+        {
+          "tag": "Inversiones",
+          "count": 2,
+          "pct": 50
+        }
+      ]
+    },
+    {
+      "name": "top-tags without auth",
+      "seed": "empty",
+      "auth": false,
+      "url": "/analytics/top-tags",
+      "status": 401,
+      "body": {
+        "message": "Unauthorized"
+      }
+    },
+    {
+      "name": "daily empty data",
+      "seed": "empty",
+      "auth": true,
+      "url": "/analytics/daily?from=2026-05-10&to=2026-05-14",
+      "status": 200,
+      "body": [
+        {
+          "date": "2026-05-10",
+          "byChannel": {
+            "whatsapp": 0,
+            "web": 0
+          },
+          "total": 0
+        },
+        {
+          "date": "2026-05-11",
+          "byChannel": {
+            "whatsapp": 0,
+            "web": 0
+          },
+          "total": 0
+        },
+        {
+          "date": "2026-05-12",
+          "byChannel": {
+            "whatsapp": 0,
+            "web": 0
+          },
+          "total": 0
+        },
+        {
+          "date": "2026-05-13",
+          "byChannel": {
+            "whatsapp": 0,
+            "web": 0
+          },
+          "total": 0
+        },
+        {
+          "date": "2026-05-14",
+          "byChannel": {
+            "whatsapp": 0,
+            "web": 0
+          },
+          "total": 0
+        }
+      ]
+    },
+    {
+      "name": "daily full data",
+      "seed": "full",
+      "auth": true,
+      "url": "/analytics/daily?from=2026-05-10&to=2026-05-14",
+      "status": 200,
+      "body": [
+        {
+          "date": "2026-05-10",
+          "byChannel": {
+            "whatsapp": 2,
+            "web": 0
+          },
+          "total": 2
+        },
+        {
+          "date": "2026-05-11",
+          "byChannel": {
+            "whatsapp": 0,
+            "web": 2
+          },
+          "total": 2
+        },
+        {
+          "date": "2026-05-12",
+          "byChannel": {
+            "whatsapp": 0,
+            "web": 0
+          },
+          "total": 0
+        },
+        {
+          "date": "2026-05-13",
+          "byChannel": {
+            "whatsapp": 0,
+            "web": 0
+          },
+          "total": 0
+        },
+        {
+          "date": "2026-05-14",
+          "byChannel": {
+            "whatsapp": 0,
+            "web": 0
+          },
+          "total": 0
+        }
+      ]
+    },
+    {
+      "name": "daily without auth",
+      "seed": "empty",
+      "auth": false,
+      "url": "/analytics/daily",
+      "status": 401,
+      "body": {
+        "message": "Unauthorized"
+      }
+    },
+    {
+      "name": "top-intents empty data",
+      "seed": "empty",
+      "auth": true,
+      "url": "/analytics/top-intents?from=2026-05-10&to=2026-05-14",
+      "status": 200,
+      "body": []
+    },
+    {
+      "name": "top-intents full data",
+      "seed": "full",
+      "auth": true,
+      "url": "/analytics/top-intents?from=2026-05-10&to=2026-05-14",
+      "status": 200,
+      "body": [
+        {
+          "intent": "plazo fijo",
+          "count": 3
+        }
+      ]
+    },
+    {
+      "name": "top-intents without auth",
+      "seed": "empty",
+      "auth": false,
+      "url": "/analytics/top-intents",
+      "status": 401,
+      "body": {
+        "message": "Unauthorized"
+      }
+    },
+    {
+      "name": "summary channel filter",
+      "seed": "full",
+      "auth": true,
+      "url": "/analytics/summary?from=2026-05-10&to=2026-05-14&channel=web",
+      "status": 200,
+      "body": {
+        "totalMessages": 2,
+        "uniqueConversations": 2,
+        "matchedRate": 0.5,
+        "errorRate": 0.5,
+        "previousPeriod": {
+          "totalMessages": 0,
+          "deltaPct": null
+        }
+      }
+    },
+    {
+      "name": "summary default 30-day window",
+      "seed": "window",
+      "auth": true,
+      "url": "/analytics/summary",
+      "status": 200,
+      "body": {
+        "totalMessages": 1,
+        "uniqueConversations": 1,
+        "matchedRate": 1,
+        "errorRate": 0,
+        "previousPeriod": {
+          "totalMessages": 1,
+          "deltaPct": 0
+        }
+      }
+    },
+    {
+      "name": "by-channel ignores channel filter",
+      "seed": "full",
+      "auth": true,
+      "url": "/analytics/by-channel?from=2026-05-10&to=2026-05-14&channel=web",
+      "status": 200,
+      "body": [
+        {
+          "channel": "web",
+          "channelName": "Web chat",
+          "messages": 2,
+          "conversations": 2
+        },
+        {
+          "channel": "whatsapp",
+          "channelName": "Support line",
+          "messages": 2,
+          "conversations": 1
+        }
+      ]
+    },
+    {
+      "name": "top-tags limit 2",
+      "seed": "full",
+      "auth": true,
+      "url": "/analytics/top-tags?from=2026-05-10&to=2026-05-14&limit=2",
+      "status": 200,
+      "body": [
+        {
+          "tag": "Ahorro",
+          "count": 2,
+          "pct": 50
+        },
+        {
+          "tag": "Inversiones",
+          "count": 2,
+          "pct": 50
+        }
+      ]
+    },
+    {
+      "name": "daily three days",
+      "seed": "full",
+      "auth": true,
+      "url": "/analytics/daily?from=2026-05-10&to=2026-05-12",
+      "status": 200,
+      "body": [
+        {
+          "date": "2026-05-10",
+          "byChannel": {
+            "whatsapp": 2,
+            "web": 0
+          },
+          "total": 2
+        },
+        {
+          "date": "2026-05-11",
+          "byChannel": {
+            "whatsapp": 0,
+            "web": 2
+          },
+          "total": 2
+        },
+        {
+          "date": "2026-05-12",
+          "byChannel": {
+            "whatsapp": 0,
+            "web": 0
+          },
+          "total": 0
+        }
+      ]
+    },
+    {
+      "name": "top-intents limit 1",
+      "seed": "full",
+      "auth": true,
+      "url": "/analytics/top-intents?from=2026-05-10&to=2026-05-14&limit=1",
+      "status": 200,
+      "body": [
+        {
+          "intent": "plazo fijo",
+          "count": 3
+        }
+      ]
+    },
+    {
+      "name": "exactly 366 days",
+      "seed": "empty",
+      "auth": true,
+      "url": "/analytics/summary?from=2025-05-01&to=2026-05-01",
+      "status": 200,
+      "body": {
+        "totalMessages": 0,
+        "uniqueConversations": 0,
+        "matchedRate": 0,
+        "errorRate": 0,
+        "previousPeriod": {
+          "totalMessages": 0,
+          "deltaPct": null
+        }
+      }
+    },
+    {
+      "name": "400: limit 0",
+      "seed": "empty",
+      "auth": true,
+      "url": "/analytics/top-tags?limit=0",
+      "status": 400,
+      "body": {
+        "message": "limit must be an integer between 1 and 50"
+      }
+    },
+    {
+      "name": "400: limit 51",
+      "seed": "empty",
+      "auth": true,
+      "url": "/analytics/top-tags?limit=51",
+      "status": 400,
+      "body": {
+        "message": "limit must be an integer between 1 and 50"
+      }
+    },
+    {
+      "name": "400: limit abc",
+      "seed": "empty",
+      "auth": true,
+      "url": "/analytics/top-intents?limit=abc",
+      "status": 400,
+      "body": {
+        "message": "limit must be an integer between 1 and 50"
+      }
+    },
+    {
+      "name": "400: from after to",
+      "seed": "empty",
+      "auth": true,
+      "url": "/analytics/summary?from=2026-05-10&to=2026-05-09",
+      "status": 400,
+      "body": {
+        "message": "from must not be after to"
+      }
+    },
+    {
+      "name": "400: more than 366 days",
+      "seed": "empty",
+      "auth": true,
+      "url": "/analytics/summary?from=2025-01-01&to=2026-05-01",
+      "status": 400,
+      "body": {
+        "message": "date range must not exceed 366 days"
+      }
+    },
+    {
+      "name": "400: malformed from",
+      "seed": "empty",
+      "auth": true,
+      "url": "/analytics/summary?from=nope&to=2026-05-01",
+      "status": 400,
+      "body": {
+        "message": "from must be a date in YYYY-MM-DD format"
+      }
+    },
+    {
+      "name": "400: impossible date",
+      "seed": "empty",
+      "auth": true,
+      "url": "/analytics/summary?from=2026-02-31&to=2026-03-01",
+      "status": 400,
+      "body": {
+        "message": "from is not a valid date"
+      }
+    },
+    {
+      "name": "400: invalid channel",
+      "seed": "empty",
+      "auth": true,
+      "url": "/analytics/summary?channel=Bad%20Channel",
+      "status": 400,
+      "body": {
+        "message": "channel is invalid"
+      }
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+{{- /*
+Database migration hook (pre-install,pre-upgrade). Runs the `-migrate` image (builder stage plus
+scripts and migrations) before the Deployment is updated; a failure aborts the upgrade and
+`helm --atomic` rolls the release back.
+*/ -}}
+{{- $secret := include "app.hookSecretName" . }}
+{{- if .Values.migrations.enabled }}
+{{- $image := include "app.imageRef" (dict "ref" .Values.migrations.image.ref "what" "migrations.image.ref") }}
+{{- $ctx := dict "root" $ "name" "analytics-migrate" "component" "migration" }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: analytics-migrate
+  labels:
+    {{- include "app.labels" $ctx | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ .Values.migrations.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.migrations.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "app.labels" $ctx | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: analytics-migrate
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [npm, run, "migrate:up"]
+          env:
+            - name: HOME
+              value: /tmp
+            {{- include "app.postgresEnv" (dict "root" $ "secret" $secret "role" "migration" "url" false "sslEnv" (list "PG_SSL")) | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.migrations.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- with (include "app.postgresCaMount" .) }}
+            {{- . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- with (include "app.postgresCaVolume" .) }}
+        {{- . | nindent 8 }}
+        {{- end }}
+{{- end }}

@@ -1,0 +1,14 @@
+apiVersion: v2
+name: node-red-analytics
+description: >-
+  node-red-analytics on OpenShift (SCC restricted-v2). Deployed by this repository's GitHub Actions
+  workflow with `helm upgrade --install`; see deploy/README.md.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.27.0-0"
+keywords:
+  - node-red
+  - openshift
+maintainers:
+  - name: platform-team

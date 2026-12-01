@@ -1,0 +1,135 @@
+# Default values for node-red-analytics.
+#
+# No secret values live here: the deploy workflow writes them from GitHub secrets into a
+# temporary values file (see deploy/README.md). Resource names are not prefixed with the
+# release name, so other services keep reaching this one at http://node-red-analytics:4004.
+
+# -- Overrides the resource name (defaults to the chart name). Changing it changes the
+#    in-cluster DNS name other services use.
+nameOverride: ""
+
+# -- app.kubernetes.io/component label.
+component: api
+
+# -- Value of the app.kubernetes.io/instance selector label. Kept as `node-red-platform` (the
+#    former umbrella release) because Deployment selectors are immutable and the existing
+#    objects are adopted in place. Change it only for a fresh namespace.
+selectorInstance: node-red-platform
+
+image:
+  # -- Full image reference pinned by digest (registry/repository@sha256:<64 hex>). Required;
+  #    set by the deploy workflow with --set-string image.ref=...
+  ref: ""
+  pullPolicy: IfNotPresent
+
+# -- Keep empty for the OpenShift internal registry: pods without imagePullSecrets get their
+#    ServiceAccount's managed registry credentials.
+imagePullSecrets: []
+
+replicas: 1
+
+port: 4004
+
+probe:
+  # -- http | tcp
+  type: http
+  path: /health
+
+# -- Non-secret configuration, rendered into the ConfigMap `node-red-analytics` (envFrom).
+env:
+  PORT: "4004"
+  ANALYTICS_GROUP_START_ID: "0"
+
+# -- Secret values, keyed by GitHub secret name. Rendered into the Secret `node-red-analytics-secrets`
+#    (and, for the hook Jobs, a short-lived `node-red-analytics-hook-secrets`). Empty values are omitted;
+#    required ones fail the render. Supplied by the deploy workflow, never committed.
+secrets:
+  INTERNAL_SECRET: ""
+  JWT_SECRET: ""
+  POSTGRES_USER: ""
+  POSTGRES_PASSWORD: ""
+  # -- Required while redis.auth.enabled is true.
+  REDIS_PASSWORD: ""
+  # -- Optional DDL role for the migration hooks (both or neither).
+  POSTGRES_MIGRATION_USER: ""
+  POSTGRES_MIGRATION_PASSWORD: ""
+
+# -- External PostgreSQL (not deployed by this chart).
+postgres:
+  # -- PostgreSQL host. Required (GitHub variable POSTGRES_HOST).
+  host: ""
+  port: 5432
+  database: node_red_analytics
+  # -- Exported as PG_SSL ("true"/"false"). The pg client then uses TLS without
+  #    certificate verification (current service code).
+  ssl: true
+  # -- Optional CA bundle from an existing Secret or ConfigMap, exported as NODE_EXTRA_CA_CERTS.
+  ca:
+    secretName: ""
+    configMapName: ""
+    key: ca.crt
+    mountPath: /etc/pki/postgres
+
+# -- Redis is provisioned outside this chart (see deploy/README.md).
+redis:
+  host: redis
+  port: 6379
+  auth:
+    # -- Requires secrets.REDIS_PASSWORD and embeds it in REDIS_URL.
+    enabled: true
+
+# -- Database migrations (Helm hooks pre-install,pre-upgrade).
+migrations:
+  enabled: true
+  image:
+    # -- `node-red-analytics-migrate` image pinned by digest. Required while migrations are enabled.
+    ref: ""
+  backoffLimit: 1
+  activeDeadlineSeconds: 600
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+# -- emptyDir mounts for the paths the application writes to.
+writablePaths:
+  - name: tmp
+    mountPath: /tmp
+
+# -- Raw extra env entries.
+extraEnv: []
+
+# -- Initial guesses, tune after load tests.
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 384Mi
+
+podAnnotations: {}
+
+# Security (SCC restricted-v2). Never set runAsUser / runAsGroup / fsGroup: the SCC assigns an
+# arbitrary UID from the namespace range with primary GID 0. readOnlyRootFilesystem is not
+# enabled, as in the platform chart (see deploy/README.md).
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  runAsNonRoot: true
+  capabilities:
+    drop:
+      - ALL
+  seccompProfile:
+    type: RuntimeDefault
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

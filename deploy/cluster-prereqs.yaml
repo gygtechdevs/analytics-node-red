@@ -1,0 +1,99 @@
+# One-time cluster prerequisites for the GitHub Actions deploy jobs (identical in every service
+# repository, including flow-management-node-red; applying it again is a no-op). The same
+# identity also runs flow-repository-node-red's flow publishing. Needs a namespace admin: a
+# token cannot grant itself permissions.
+#
+#   oc apply -n <app-namespace> -f deploy/cluster-prereqs.yaml
+#   oc get secret ocp-deployer-token -n <app-namespace> -o jsonpath='{.data.token}' \
+#     | base64 -d | gh secret set OPENSHIFT_TOKEN --repo <owner>/<repo>
+#
+# The Role covers what `helm upgrade --install --atomic --wait` needs for the service charts,
+# scoped to the application namespace only. PersistentVolumeClaims cannot be deleted by it.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ocp-deployer
+  labels:
+    app.kubernetes.io/part-of: node-red-platform
+    app.kubernetes.io/component: ci
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ocp-deployer
+  labels:
+    app.kubernetes.io/part-of: node-red-platform
+    app.kubernetes.io/component: ci
+rules:
+  # Helm release storage (Secrets owner=helm) and the per-service / hook Secrets.
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [configmaps, services]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # PVCs carry helm.sh/resource-policy: keep; no delete on purpose.
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [get, list, watch, create, update, patch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # helm --wait reads the ReplicaSets of each Deployment.
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list, watch]
+  # Migration / seed hook Jobs.
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # helm --wait and failure diagnostics: pods, logs and warning events.
+  - apiGroups: [""]
+    resources: [pods, pods/log, events]
+    verbs: [get, list, watch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+  - apiGroups: [route.openshift.io]
+    resources: [routes]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # NetworkPolicy of flow-management-node-red (its API is reachable only from flow-studio).
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # Creating a Route with an explicit spec.host (vars.OCP_ROUTE_HOST). Changing the host of an
+  # existing Route would also need update on routes/custom-host, which a namespace admin
+  # cannot grant on every cluster (e.g. Developer Sandbox).
+  - apiGroups: [route.openshift.io]
+    resources: [routes/custom-host]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ocp-deployer
+  labels:
+    app.kubernetes.io/part-of: node-red-platform
+    app.kubernetes.io/component: ci
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ocp-deployer
+subjects:
+  - kind: ServiceAccount
+    name: ocp-deployer
+---
+# Long-lived token (filled by the token controller). Rotate: delete it, re-apply, update the
+# GitHub secret OPENSHIFT_TOKEN. For short-lived tokens drop this object and use
+# `oc create token ocp-deployer --duration=720h` instead.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ocp-deployer-token
+  labels:
+    app.kubernetes.io/part-of: node-red-platform
+    app.kubernetes.io/component: ci
+  annotations:
+    kubernetes.io/service-account.name: ocp-deployer
+type: kubernetes.io/service-account-token

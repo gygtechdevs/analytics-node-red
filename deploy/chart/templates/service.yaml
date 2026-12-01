@@ -1,0 +1,17 @@
+{{- $ctx := dict "root" $ "name" (include "app.name" .) "component" .Values.component }}
+# ClusterIP Service named like the service, so http://<name>:<port> resolves in-cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "app.name" . }}
+  labels:
+    {{- include "app.labels" $ctx | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "app.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.port }}
+      targetPort: http
+      protocol: TCP

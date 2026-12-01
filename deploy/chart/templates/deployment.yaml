@@ -1,0 +1,100 @@
+{{- $name := include "app.name" . }}
+{{- $secret := include "app.secretName" . }}
+{{- $ctx := dict "root" $ "name" $name "component" .Values.component }}
+{{- $image := include "app.imageRef" (dict "ref" .Values.image.ref "what" "image.ref") }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "app.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "app.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "app.labels" $ctx | nindent 8 }}
+      annotations:
+        # Roll the pods whenever the configuration or the secret values change.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      # Service links would inject REDIS_PORT=tcp://..., POSTGRES_PORT=... into the container
+      # and clash with the application's own variables.
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: {{ $name }}
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.port }}
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: {{ $name }}
+          env:
+            {{- include "app.secretEnv" (dict "root" $ "secret" $secret "env" "AUTH_JWT_SECRET" "key" "JWT_SECRET") | nindent 12 }}
+            {{- include "app.secretEnv" (dict "root" $ "secret" $secret "env" "INTERNAL_SECRET" "key" "INTERNAL_SECRET") | nindent 12 }}
+            {{- include "app.postgresEnv" (dict "root" $ "secret" $secret "role" "app" "url" false "sslEnv" (list "PG_SSL")) | nindent 12 }}
+            {{- include "app.redisEnv" . | nindent 12 }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- include "app.probes" .Values.probe | nindent 10 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            {{- range .Values.writablePaths }}
+            - name: {{ .name }}
+              mountPath: {{ .mountPath }}
+            {{- end }}
+            {{- with (include "app.postgresCaMount" .) }}
+            {{- . | nindent 12 }}
+            {{- end }}
+      volumes:
+        {{- range .Values.writablePaths }}
+        - name: {{ .name }}
+          {{- if .sizeLimit }}
+          emptyDir:
+            sizeLimit: {{ .sizeLimit }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- end }}
+        {{- with (include "app.postgresCaVolume" .) }}
+        {{- . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

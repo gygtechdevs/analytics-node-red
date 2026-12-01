@@ -1,0 +1,40 @@
+import { CostsUseCases } from '../../src/application/use-cases/CostsUseCases';
+import { ImportRateCardUseCase } from '../../src/application/use-cases/ImportRateCardUseCase';
+import type { CostGroup } from '../../src/domain/metaCost';
+import { parseRateCardFile } from '../../src/infrastructure/ratecards/parseRateCardFile';
+import { ModelUsagePricer } from '../../src/application/use-cases/ModelUsagePricer';
+import type { BedrockPriceRow } from '../../src/domain/repositories/BedrockPriceRepository';
+import type { NewModelUsageEvent } from '../../src/domain/repositories/ModelUsageRepository';
+import { InMemoryBedrockPriceRepository } from '../fakes/InMemoryBedrockPriceRepository';
+import { InMemoryModelUsageRepository } from '../fakes/InMemoryModelUsageRepository';
+import { InMemoryMetaCostRepository } from '../fakes/InMemoryMetaCostRepository';
+import { InMemoryRateCardRepository } from '../fakes/InMemoryRateCardRepository';
+
+export const TEST_COUNTRY_MARKETS = { AR: 'Argentina', BR: 'Brazil', CL: 'Chile', US: 'North America' };
+export const TEST_NOW = new Date('2026-11-22T10:00:00.000Z');
+
+/**
+ * Price and cost dependencies of createApp, backed by in-memory fakes (real parser, fake storage).
+ * `deps` is meant to be spread into createApp's options.
+ */
+export function priceDeps(
+  groups: CostGroup[] = [],
+  repository = new InMemoryRateCardRepository(TEST_COUNTRY_MARKETS),
+  model: { events?: NewModelUsageEvent[]; prices?: BedrockPriceRow[] } = {},
+) {
+  const usage = new InMemoryModelUsageRepository();
+  void usage.insertMany(model.events ?? []);
+  return {
+    repository,
+    usage,
+    deps: {
+      rateCards: { importer: new ImportRateCardUseCase(repository, parseRateCardFile), imports: repository },
+      costs: new CostsUseCases(
+        new InMemoryMetaCostRepository(groups),
+        repository,
+        new ModelUsagePricer(usage, new InMemoryBedrockPriceRepository(model.prices)),
+        () => TEST_NOW,
+      ),
+    },
+  };
+}

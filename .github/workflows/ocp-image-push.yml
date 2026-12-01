@@ -1,0 +1,553 @@
+# Builds the service image (and its `migrate` target) on GitHub-hosted runners and pushes
+# it to the OpenShift registry with an immutable `:<git sha>` tag. OpenShift migration,
+# Phase 2. Independent of the ECS deploy workflow; the digest is written to the job summary
+# and job outputs so the GitOps repository (Phase 5) can pin it.
+#
+# Required configuration (organization-level recommended, repository-level overrides it):
+#   vars.OCP_REGISTRY             public registry route host the runner pushes to.
+#   secrets.OCP_REGISTRY_TOKEN    token of ServiceAccount node-red-images/ocp-image-pusher
+#                                 (ClusterRole system:image-builder on node-red-images only).
+# Optional:
+#   vars.OCP_IMAGE_NAMESPACE      image namespace (default node-red-images)
+#   vars.OCP_REGISTRY_USER        registry user name (default ocp-image-pusher; informational)
+#   vars.OCP_REGISTRY_TLS_VERIFY  true (default) | false. Use a publicly trusted registry
+#                                 certificate; disabling verification is unsafe.
+#
+# GitHub's ubuntu-24.04 image includes buildah, skopeo, helm and jq. The deploy job installs oc.
+name: Build & push image to OCP registry
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ocp-image-push-${{ github.ref }}
+  # Never abort a push half-way; queued runs for the same ref wait instead.
+  cancel-in-progress: false
+
+env:
+  OCP_REGISTRY: ${{ vars.OCP_REGISTRY }}
+  OCP_IMAGE_NAMESPACE: ${{ vars.OCP_IMAGE_NAMESPACE || 'node-red-images' }}
+  OCP_REGISTRY_USER: ${{ vars.OCP_REGISTRY_USER || 'ocp-image-pusher' }}
+  OCP_REGISTRY_TLS_VERIFY: ${{ vars.OCP_REGISTRY_TLS_VERIFY || 'true' }}
+
+jobs:
+  # Mirrors ci.yml (same commands and Postgres service).
+  # Runs on a GitHub-hosted runner (no registry access needed); images are only built from a tested commit.
+  test:
+    name: Typecheck, Test & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: analytics_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Enables the real-Postgres contract test (test/e2e/pgMessageEvents.test.ts).
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/analytics_test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  build-push:
+    name: Build image & push to OCP registry
+    needs: test
+    # Only main publishes images; dispatches from other refs run the tests only.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      image: ${{ steps.result.outputs.image }}
+      digest: ${{ steps.result.outputs.digest }}
+    env:
+      IMAGE_NAME: node-red-analytics
+    steps:
+      - name: Check required configuration
+        shell: bash
+        env:
+          OCP_REGISTRY_TOKEN: ${{ secrets.OCP_REGISTRY_TOKEN }}
+        run: |
+          missing=0
+          for variable in OCP_REGISTRY OCP_REGISTRY_TOKEN; do
+            if [ -z "${!variable}" ]; then
+              echo "::error::Missing GitHub variable or secret: ${variable}"
+              missing=1
+            fi
+          done
+          case "$OCP_REGISTRY_TLS_VERIFY" in
+            true|false) ;;
+            *) echo "::error::OCP_REGISTRY_TLS_VERIFY must be 'true' or 'false'"; missing=1 ;;
+          esac
+          for tool in buildah skopeo; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              echo "::error::Runner prerequisite missing: $tool"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - uses: actions/checkout@v4
+
+      # Tags are immutable by convention: a re-run for an already published commit reuses the image.
+      - name: Look up existing image
+        id: existing
+        shell: bash
+        env:
+          OCP_REGISTRY_TOKEN: ${{ secrets.OCP_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$OCP_REGISTRY_TOKEN" | skopeo login --authfile "$RUNNER_TEMP/ocp-registry-auth.json" \
+            --tls-verify="$OCP_REGISTRY_TLS_VERIFY" --username "$OCP_REGISTRY_USER" --password-stdin \
+            "$OCP_REGISTRY" >/dev/null
+          ref="docker://$OCP_REGISTRY/$OCP_IMAGE_NAMESPACE/$IMAGE_NAME:$GITHUB_SHA"
+          if digest=$(skopeo inspect --authfile "$RUNNER_TEMP/ocp-registry-auth.json" --tls-verify="$OCP_REGISTRY_TLS_VERIFY" \
+                --format '{{.Digest}}' "$ref" 2>"$RUNNER_TEMP/skopeo-inspect.err"); then
+            echo "::notice::Image tag $GITHUB_SHA already exists; skipping build"
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          else
+            echo "No existing image for $GITHUB_SHA ($(head -n 1 "$RUNNER_TEMP/skopeo-inspect.err")); building"
+          fi
+
+      - name: Build image
+        id: build
+        if: steps.existing.outputs.digest == ''
+        uses: redhat-actions/buildah-build@v2
+        with:
+          image: ${{ env.IMAGE_NAME }}
+          tags: ${{ github.sha }}
+          context: .
+          containerfiles: ./Dockerfile
+          layers: true
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Push image
+        id: push
+        if: steps.existing.outputs.digest == ''
+        uses: redhat-actions/push-to-registry@v2
+        with:
+          image: ${{ steps.build.outputs.image }}
+          tags: ${{ steps.build.outputs.tags }}
+          registry: ${{ env.OCP_REGISTRY }}/${{ env.OCP_IMAGE_NAMESPACE }}
+          username: ${{ env.OCP_REGISTRY_USER }}
+          password: ${{ secrets.OCP_REGISTRY_TOKEN }}
+          tls-verify: ${{ env.OCP_REGISTRY_TLS_VERIFY }}
+
+      - name: Publish image digest
+        id: result
+        shell: bash
+        env:
+          DIGEST: ${{ steps.push.outputs.digest || steps.existing.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DIGEST" ]; then
+            echo "::error::No image digest was produced"
+            exit 1
+          fi
+          image="$OCP_REGISTRY/$OCP_IMAGE_NAMESPACE/$IMAGE_NAME@$DIGEST"
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Image published"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Image | \`$image\` |"
+            echo "| Tag | \`$GITHUB_SHA\` |"
+            echo "| Digest | \`$DIGEST\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Remove temporary registry credentials and the built image.
+      - name: Clean up
+        if: always()
+        shell: bash
+        run: |
+          rm -f "$RUNNER_TEMP/ocp-registry-auth.json"
+          buildah rmi "localhost/$IMAGE_NAME:$GITHUB_SHA" >/dev/null 2>&1 || true
+
+  # Migration / seed image for the Helm hook Jobs (chart default `<image>-migrate`). Same commit,
+  # same immutable `:<git sha>` tag, built from the `migrate` Dockerfile stage.
+  build-push-migrate:
+    name: Build migrate image & push to OCP registry
+    needs: test
+    # Only main publishes images; dispatches from other refs run the tests only.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      image: ${{ steps.result.outputs.image }}
+      digest: ${{ steps.result.outputs.digest }}
+    env:
+      IMAGE_NAME: node-red-analytics-migrate
+    steps:
+      - name: Check required configuration
+        shell: bash
+        env:
+          OCP_REGISTRY_TOKEN: ${{ secrets.OCP_REGISTRY_TOKEN }}
+        run: |
+          missing=0
+          for variable in OCP_REGISTRY OCP_REGISTRY_TOKEN; do
+            if [ -z "${!variable}" ]; then
+              echo "::error::Missing GitHub variable or secret: ${variable}"
+              missing=1
+            fi
+          done
+          case "$OCP_REGISTRY_TLS_VERIFY" in
+            true|false) ;;
+            *) echo "::error::OCP_REGISTRY_TLS_VERIFY must be 'true' or 'false'"; missing=1 ;;
+          esac
+          for tool in buildah skopeo; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              echo "::error::Runner prerequisite missing: $tool"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - uses: actions/checkout@v4
+
+      # Tags are immutable by convention: a re-run for an already published commit reuses the image.
+      - name: Look up existing image
+        id: existing
+        shell: bash
+        env:
+          OCP_REGISTRY_TOKEN: ${{ secrets.OCP_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$OCP_REGISTRY_TOKEN" | skopeo login --authfile "$RUNNER_TEMP/ocp-registry-auth.json" \
+            --tls-verify="$OCP_REGISTRY_TLS_VERIFY" --username "$OCP_REGISTRY_USER" --password-stdin \
+            "$OCP_REGISTRY" >/dev/null
+          ref="docker://$OCP_REGISTRY/$OCP_IMAGE_NAMESPACE/$IMAGE_NAME:$GITHUB_SHA"
+          if digest=$(skopeo inspect --authfile "$RUNNER_TEMP/ocp-registry-auth.json" --tls-verify="$OCP_REGISTRY_TLS_VERIFY" \
+                --format '{{.Digest}}' "$ref" 2>"$RUNNER_TEMP/skopeo-inspect.err"); then
+            echo "::notice::Image tag $GITHUB_SHA already exists; skipping build"
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          else
+            echo "No existing image for $GITHUB_SHA ($(head -n 1 "$RUNNER_TEMP/skopeo-inspect.err")); building"
+          fi
+
+      - name: Build migrate image
+        id: build
+        if: steps.existing.outputs.digest == ''
+        uses: redhat-actions/buildah-build@v2
+        with:
+          image: ${{ env.IMAGE_NAME }}
+          tags: ${{ github.sha }}
+          context: .
+          containerfiles: ./Dockerfile
+          layers: true
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          extra-args: |
+            --target migrate
+
+      - name: Push migrate image
+        id: push
+        if: steps.existing.outputs.digest == ''
+        uses: redhat-actions/push-to-registry@v2
+        with:
+          image: ${{ steps.build.outputs.image }}
+          tags: ${{ steps.build.outputs.tags }}
+          registry: ${{ env.OCP_REGISTRY }}/${{ env.OCP_IMAGE_NAMESPACE }}
+          username: ${{ env.OCP_REGISTRY_USER }}
+          password: ${{ secrets.OCP_REGISTRY_TOKEN }}
+          tls-verify: ${{ env.OCP_REGISTRY_TLS_VERIFY }}
+
+      - name: Publish image digest
+        id: result
+        shell: bash
+        env:
+          DIGEST: ${{ steps.push.outputs.digest || steps.existing.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DIGEST" ]; then
+            echo "::error::No image digest was produced"
+            exit 1
+          fi
+          image="$OCP_REGISTRY/$OCP_IMAGE_NAMESPACE/$IMAGE_NAME@$DIGEST"
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Migrate image published"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Image | \`$image\` |"
+            echo "| Tag | \`$GITHUB_SHA\` |"
+            echo "| Digest | \`$DIGEST\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Remove temporary registry credentials and the built image.
+      - name: Clean up
+        if: always()
+        shell: bash
+        run: |
+          rm -f "$RUNNER_TEMP/ocp-registry-auth.json"
+          buildah rmi "localhost/$IMAGE_NAME:$GITHUB_SHA" >/dev/null 2>&1 || true
+
+  # Deploys the service to OpenShift with its own Helm chart (deploy/chart), independent of the
+  # node-red-openshift repository. `helm upgrade --install --atomic --wait` runs the
+  # database migration hooks, applies the chart,
+  # waits for the rollout and rolls the release back automatically on failure. Secret values
+  # go to Helm in a temporary values file, never in process arguments. Cluster prerequisites,
+  # configuration and the one-time adoption cutover: deploy/README.md.
+  #
+  # Required configuration (GitHub environment `openshift` by default, or repo/org level):
+  #   vars.OPENSHIFT_SERVER         API server (fallback vars.OCP_API_URL), e.g. https://api.<cluster-domain>:6443
+  #   secrets.OPENSHIFT_TOKEN       (fallback secrets.OCP_DEPLOY_TOKEN) token of ServiceAccount
+  #                                 <app-namespace>/ocp-deployer (deploy/cluster-prereqs.yaml)
+  #   secrets.JWT_SECRET
+  #   secrets.INTERNAL_SECRET
+  #   secrets.POSTGRES_USER
+  #   secrets.POSTGRES_PASSWORD
+  #   vars.POSTGRES_HOST
+  # Optional:
+  #   vars.OCP_NAMESPACE            application namespace (default node-red)
+  #   vars.OCP_API_CA               PEM CA bundle of the API server (default: system trust store)
+  #   vars.OCP_ROLLOUT_TIMEOUT      Helm --timeout (default 10m)
+  #   vars.OCP_ENVIRONMENT          GitHub environment name (default openshift); add required
+  #                                 reviewers there to approve each deploy manually
+  #   vars.OCP_VALUES_ENV           adds deploy/values-<env>.yaml when that file exists
+  #   vars.OCP_PULL_REGISTRY        registry host the cluster pulls from
+  #                                 (default image-registry.openshift-image-registry.svc:5000)
+  #   secrets.REDIS_PASSWORD, secrets.POSTGRES_MIGRATION_USER, secrets.POSTGRES_MIGRATION_PASSWORD
+  #   vars.POSTGRES_PORT, vars.POSTGRES_ANALYTICS_DB, vars.POSTGRES_SSL, vars.REDIS_HOST
+  #   vars.REDIS_PORT, vars.OCP_SELECTOR_INSTANCE
+  # GitHub-hosted runner prerequisites: oc (installed below), helm (v3) and jq.
+  deploy:
+    name: Deploy to OpenShift
+    needs: [build-push, build-push-migrate]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: ${{ vars.OCP_ENVIRONMENT || 'openshift' }}
+    concurrency:
+      group: ocp-deploy-node-red-analytics
+      cancel-in-progress: false
+    env:
+      OCP_API_URL: ${{ vars.OPENSHIFT_SERVER || secrets.OPENSHIFT_SERVER || vars.OCP_API_URL }}
+      OCP_API_CA: ${{ vars.OCP_API_CA }}
+      OCP_NAMESPACE: ${{ vars.OCP_NAMESPACE || 'node-red' }}
+      OCP_ROLLOUT_TIMEOUT: ${{ vars.OCP_ROLLOUT_TIMEOUT || '10m' }}
+      OCP_VALUES_ENV: ${{ vars.OCP_VALUES_ENV }}
+      RELEASE: node-red-analytics
+      CHART: deploy/chart
+      IMAGE_REF: ${{ vars.OCP_PULL_REGISTRY || 'image-registry.openshift-image-registry.svc:5000' }}/${{ vars.OCP_IMAGE_NAMESPACE || 'node-red-images' }}/node-red-analytics@${{ needs.build-push.outputs.digest }}
+      MIGRATE_IMAGE_REF: ${{ vars.OCP_PULL_REGISTRY || 'image-registry.openshift-image-registry.svc:5000' }}/${{ vars.OCP_IMAGE_NAMESPACE || 'node-red-images' }}/node-red-analytics-migrate@${{ needs.build-push-migrate.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install OpenShift CLI
+        uses: redhat-actions/openshift-tools-installer@v3
+        with:
+          oc: "4"
+          skip_cache: "true"
+
+      - name: Check required configuration
+        shell: bash
+        env:
+          OCP_DEPLOY_TOKEN: ${{ secrets.OPENSHIFT_TOKEN || secrets.OCP_DEPLOY_TOKEN }}
+          POSTGRES_HOST: ${{ vars.POSTGRES_HOST }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          INTERNAL_SECRET: ${{ secrets.INTERNAL_SECRET }}
+          POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+        run: |
+          missing=0
+          for variable in OCP_API_URL OCP_DEPLOY_TOKEN POSTGRES_HOST JWT_SECRET INTERNAL_SECRET POSTGRES_USER POSTGRES_PASSWORD; do
+            if [ -z "${!variable}" ]; then
+              echo "::error::Missing GitHub variable or secret: ${variable} (see deploy/README.md)"
+              missing=1
+            fi
+          done
+          for ref in IMAGE_REF MIGRATE_IMAGE_REF; do
+            if ! [[ "${!ref}" =~ ^[^@[:space:]]+@sha256:[a-f0-9]{64}$ ]]; then
+              echo "::error::${ref} is not a pinned image reference: '${!ref}'"
+              missing=1
+            fi
+          done
+          if [ -n "$OCP_VALUES_ENV" ] && ! [[ "$OCP_VALUES_ENV" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+            echo "::error::OCP_VALUES_ENV must match ^[a-z0-9][a-z0-9-]*$, got '$OCP_VALUES_ENV'"
+            missing=1
+          fi
+          for tool in oc helm jq; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              echo "::error::Runner prerequisite missing: $tool"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Connect to OpenShift
+        shell: bash
+        env:
+          OCP_DEPLOY_TOKEN: ${{ secrets.OPENSHIFT_TOKEN || secrets.OCP_DEPLOY_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          kubeconfig="$RUNNER_TEMP/ocp-kubeconfig"
+          ca_line=""
+          if [ -n "$OCP_API_CA" ]; then
+            printf '%s\n' "$OCP_API_CA" > "$RUNNER_TEMP/ocp-api-ca.crt"
+            ca_line="    certificate-authority: $RUNNER_TEMP/ocp-api-ca.crt"
+          fi
+          # printf is a shell builtin: the token never shows up in a process argument list.
+          {
+            printf 'apiVersion: v1\nkind: Config\nclusters:\n- name: ocp\n  cluster:\n    server: %s\n' "$OCP_API_URL"
+            if [ -n "$ca_line" ]; then printf '%s\n' "$ca_line"; fi
+            printf 'users:\n- name: deployer\n  user:\n    token: %s\n' "$OCP_DEPLOY_TOKEN"
+            printf 'contexts:\n- name: ocp\n  context:\n    cluster: ocp\n    user: deployer\n    namespace: %s\n' "$OCP_NAMESPACE"
+            printf 'current-context: ocp\n'
+          } > "$kubeconfig"
+          echo "KUBECONFIG=$kubeconfig" >> "$GITHUB_ENV"
+          export KUBECONFIG="$kubeconfig"
+          echo "Connected as $(oc whoami) to namespace $OCP_NAMESPACE"
+          helm version --short
+
+      # Secret values are read by jq from the step environment (never from process arguments) and
+      # written to a 0600 file in RUNNER_TEMP that the cleanup step always removes.
+      - name: Prepare Helm values
+        shell: bash
+        env:
+          POSTGRES_HOST: ${{ vars.POSTGRES_HOST }}
+          POSTGRES_PORT: ${{ vars.POSTGRES_PORT }}
+          POSTGRES_ANALYTICS_DB: ${{ vars.POSTGRES_ANALYTICS_DB }}
+          POSTGRES_SSL: ${{ vars.POSTGRES_SSL || vars.OCP_PG_SSL }}
+          REDIS_HOST: ${{ vars.REDIS_HOST }}
+          REDIS_PORT: ${{ vars.REDIS_PORT }}
+          OCP_SELECTOR_INSTANCE: ${{ vars.OCP_SELECTOR_INSTANCE }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          INTERNAL_SECRET: ${{ secrets.INTERNAL_SECRET }}
+          POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
+          POSTGRES_MIGRATION_USER: ${{ secrets.POSTGRES_MIGRATION_USER }}
+          POSTGRES_MIGRATION_PASSWORD: ${{ secrets.POSTGRES_MIGRATION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          jq -n '{
+            secrets: {
+              JWT_SECRET: (env.JWT_SECRET // ""),
+              INTERNAL_SECRET: (env.INTERNAL_SECRET // ""),
+              POSTGRES_USER: (env.POSTGRES_USER // ""),
+              POSTGRES_PASSWORD: (env.POSTGRES_PASSWORD // ""),
+              REDIS_PASSWORD: (env.REDIS_PASSWORD // ""),
+              POSTGRES_MIGRATION_USER: (env.POSTGRES_MIGRATION_USER // ""),
+              POSTGRES_MIGRATION_PASSWORD: (env.POSTGRES_MIGRATION_PASSWORD // "")
+            }
+          }' > "$RUNNER_TEMP/helm-secrets.json"
+          chmod 600 "$RUNNER_TEMP/helm-secrets.json"
+          # Non-secret overrides: only the GitHub variables that are set replace the chart defaults.
+          jq -n '
+            def setif(path; value): if (value // "") == "" then . else setpath(path; value) end;
+            {}
+            | setif(["postgres", "host"]; env.POSTGRES_HOST)
+            | setif(["postgres", "port"]; env.POSTGRES_PORT)
+            | setif(["postgres", "database"]; env.POSTGRES_ANALYTICS_DB)
+            | setif(["postgres", "ssl"]; env.POSTGRES_SSL)
+            | setif(["redis", "host"]; env.REDIS_HOST)
+            | setif(["redis", "port"]; env.REDIS_PORT)
+            | setif(["selectorInstance"]; env.OCP_SELECTOR_INSTANCE)
+          ' > "$RUNNER_TEMP/helm-settings.json"
+          echo "Non-secret value overrides:"
+          jq . "$RUNNER_TEMP/helm-settings.json"
+
+      - name: Helm upgrade
+        id: helm
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(upgrade --install "$RELEASE" "$CHART" --namespace "$OCP_NAMESPACE"
+            --wait --timeout "$OCP_ROLLOUT_TIMEOUT" --history-max 10
+            --description "${GITHUB_REPOSITORY}@${GITHUB_SHA} (run ${GITHUB_RUN_ID})")
+          # A failed --atomic *install* uninstalls the release, which would delete objects adopted
+          # from the old umbrella release. Only upgrades of an existing release are atomic.
+          if helm status "$RELEASE" --namespace "$OCP_NAMESPACE" >/dev/null 2>&1; then
+            args+=(--atomic)
+          else
+            echo "::notice::First install of $RELEASE: running without --atomic (a failure leaves the objects in place)"
+          fi
+          if [ -n "$OCP_VALUES_ENV" ]; then
+            if [ -f "deploy/values-${OCP_VALUES_ENV}.yaml" ]; then
+              args+=(-f "deploy/values-${OCP_VALUES_ENV}.yaml")
+            else
+              echo "::notice::deploy/values-${OCP_VALUES_ENV}.yaml not found; using the chart defaults"
+            fi
+          fi
+          args+=(-f "$RUNNER_TEMP/helm-settings.json" -f "$RUNNER_TEMP/helm-secrets.json")
+          args+=(--set-string "image.ref=$IMAGE_REF")
+          args+=(--set-string "migrations.image.ref=$MIGRATE_IMAGE_REF")
+          helm "${args[@]}"
+
+      - name: Summarize deployment
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=$(helm status "$RELEASE" --namespace "$OCP_NAMESPACE" -o json)
+          revision=$(jq -r '.version' <<<"$status")
+          state=$(jq -r '.info.status' <<<"$status")
+          {
+            echo "### Deployed to OpenShift"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Namespace | \`$OCP_NAMESPACE\` |"
+            echo "| Release | \`$RELEASE\` |"
+            echo "| Revision | $revision ($state) |"
+            echo "| Image | \`$IMAGE_REF\` |"
+            echo "| Migrate image | \`$MIGRATE_IMAGE_REF\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Upgrades were already rolled back by --atomic; print what is needed to diagnose the failure.
+      - name: Diagnose failed deployment
+        if: failure() && steps.helm.outcome == 'failure'
+        shell: bash
+        run: |
+          echo "::error::helm upgrade of $RELEASE failed (upgrades are rolled back by --atomic; a first install is left as failed)"
+          helm history "$RELEASE" --namespace "$OCP_NAMESPACE" --max 5 || true
+          oc get pods -l "app.kubernetes.io/name=$RELEASE" -o wide || true
+          oc get events --field-selector type=Warning --sort-by=.lastTimestamp | tail -n 20 || true
+          # Failed hook Jobs are kept (delete policy hook-succeeded): show their logs.
+          for job in analytics-migrate; do
+            if oc get "job/$job" -o name >/dev/null 2>&1; then
+              echo "::group::job/$job"
+              oc logs "job/$job" --tail=200 || true
+              echo "::endgroup::"
+            fi
+          done
+
+      # Remove temporary credentials and secret values.
+      - name: Clean up
+        if: always()
+        shell: bash
+        run: |
+          rm -f "$RUNNER_TEMP/ocp-kubeconfig" "$RUNNER_TEMP/ocp-api-ca.crt" \
+            "$RUNNER_TEMP/helm-secrets.json" "$RUNNER_TEMP/helm-settings.json"
