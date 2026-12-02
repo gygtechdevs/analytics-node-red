@@ -10,7 +10,7 @@ metadata:
     {{- include "app.labels" $ctx | nindent 4 }}
 spec:
   replicas: {{ .Values.replicas }}
-  revisionHistoryLimit: 3
+  revisionHistoryLimit: 1
   strategy:
     type: RollingUpdate
     rollingUpdate:
