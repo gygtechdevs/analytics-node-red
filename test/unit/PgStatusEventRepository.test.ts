@@ -16,6 +16,8 @@ const event = (wamid: string, overrides: Partial<NewStatusEvent> = {}): NewStatu
   pricingModel: 'PMP',
   billable: true,
   country: 'AR',
+  businessNumberId: null,
+  pricingSubtype: null,
   ...overrides,
 });
 

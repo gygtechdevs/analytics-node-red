@@ -6,6 +6,8 @@ import type { EventHandler, HandlerOutcome, HandlerResult } from './EventHandler
 /** ISO 3166-1 alpha-2, as derived by the gateway. Anything longer (e.g. a number) is refused. */
 const COUNTRY = /^[A-Z]{2}$/;
 const MAX_ERROR_CODES = 20;
+/** Meta ids are digit strings. Optional: older producers do not send it. */
+const BUSINESS_NUMBER_ID = /^\d{1,32}$/;
 
 type Parsed = { ok: true; event: NewStatusEvent } | { ok: false; reason: string };
 
@@ -43,6 +45,12 @@ function parseStatus(envelope: Envelope, now: Date): Parsed {
     return fail('country must be an ISO alpha-2 code or null');
   }
 
+  const numberId = p.phoneNumberId ?? null;
+  if (numberId !== null && !(typeof numberId === 'string' && BUSINESS_NUMBER_ID.test(numberId))) {
+    return fail('phoneNumberId must be a string of 1-32 digits or null');
+  }
+
+  let pricingSubtype: string | null = null;
   let pricingType: string | null = null;
   let pricingCategory: string | null = null;
   let pricingModel: string | null = null;
@@ -55,8 +63,9 @@ function parseStatus(envelope: Envelope, now: Date): Parsed {
     const type = nullableText(raw.type, 64);
     const category = nullableText(raw.category, 64);
     const model = nullableText(raw.pricingModel, 64);
-    if (type === undefined || category === undefined || model === undefined) {
-      return fail('pricing type, category and pricingModel must be strings of 1-64 chars or null');
+    const subtype = nullableText(raw.subtype, 64);
+    if (type === undefined || category === undefined || model === undefined || subtype === undefined) {
+      return fail('pricing type, subtype, category and pricingModel must be strings of 1-64 chars or null');
     }
     if (raw.billable !== undefined && raw.billable !== null && typeof raw.billable !== 'boolean') {
       return fail('pricing.billable must be a boolean or null');
@@ -64,6 +73,7 @@ function parseStatus(envelope: Envelope, now: Date): Parsed {
     pricingType = type;
     pricingCategory = category;
     pricingModel = model;
+    pricingSubtype = subtype;
     billable = typeof raw.billable === 'boolean' ? raw.billable : null;
   }
 
@@ -81,6 +91,8 @@ function parseStatus(envelope: Envelope, now: Date): Parsed {
       pricingModel,
       billable,
       country: typeof p.country === 'string' ? p.country : null,
+      businessNumberId: numberId,
+      pricingSubtype,
     },
   };
 }

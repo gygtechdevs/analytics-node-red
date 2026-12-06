@@ -2,6 +2,9 @@ import { timingSafeEqual } from 'node:crypto';
 import express, { type Express, type Request, type Response } from 'express';
 import { ANALYTICS_INGEST_GROUP, ANALYTICS_STREAM } from './application/streams/streamNames';
 import type { IngestStatusReader } from './infrastructure/streams/RedisIngestStatusReader';
+import type { BudgetUseCase } from './application/use-cases/BudgetUseCase';
+import type { FreeTierUseCase } from './application/use-cases/FreeTierUseCase';
+import type { UpdateBudgetUseCase } from './application/use-cases/UpdateBudgetUseCase';
 import type { AnalyticsUseCases } from './application/use-cases/AnalyticsUseCases';
 import type { CostsUseCases } from './application/use-cases/CostsUseCases';
 import type { ImportRateCardUseCase } from './application/use-cases/ImportRateCardUseCase';
@@ -9,6 +12,7 @@ import type { RateCardRepository } from './domain/repositories/RateCardRepositor
 import { AnalyticsController } from './interfaces/http/controllers/AnalyticsController';
 import { createAuthMiddleware } from './interfaces/http/middlewares/authMiddleware';
 import { errorHandler } from './interfaces/http/middlewares/errorHandler';
+import { CostAlertsController } from './interfaces/http/controllers/CostAlertsController';
 import { CostsController } from './interfaces/http/controllers/CostsController';
 import { RateCardsController } from './interfaces/http/controllers/RateCardsController';
 import { createAnalyticsRoutes } from './interfaces/http/routes/analyticsRoutes';
@@ -23,6 +27,11 @@ export interface AppDeps {
   analytics: AnalyticsUseCases;
   /** Cost reads (/costs/summary, /costs/daily, /costs/by-category, /costs/by-model). */
   costs: Pick<CostsUseCases, 'summary' | 'daily' | 'byCategory' | 'byModel'>;
+  /** Current-month reads: /costs/free-tier and /costs/budget. */
+  freeTier: Pick<FreeTierUseCase, 'execute'>;
+  budget: Pick<BudgetUseCase, 'execute'>;
+  /** ADMIN-only PUT /costs/budget. */
+  updateBudget: Pick<UpdateBudgetUseCase, 'execute'>;
   /** Rate-card administration (ADMIN-only routes under /costs/rate-cards). */
   rateCards: { importer: Pick<ImportRateCardUseCase, 'execute'>; imports: Pick<RateCardRepository, 'listImports'> };
 }
@@ -61,6 +70,7 @@ export function createApp(deps: AppDeps): Express {
     createCostRoutes(
       new CostsController(deps.costs),
       new RateCardsController(deps.rateCards.importer, deps.rateCards.imports),
+      new CostAlertsController(deps.freeTier, deps.budget, deps.updateBudget),
       authenticate,
     ),
   );

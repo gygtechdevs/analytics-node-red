@@ -13,6 +13,8 @@ describe('loadEnv', () => {
       groupStartId: '0',
       pgSsl: false,
       consumerName: expect.stringMatching(/^analytics-/),
+      freeTier: { limit: 1000, warningPercent: 80, timeZone: 'America/Argentina/Buenos_Aires' },
+      budget: { budgetUsd: null, warningPercent: 80 },
     });
   });
 

@@ -19,7 +19,7 @@ const app = createApp({
   ...priceDeps().deps,
 });
 const FIVE = ['summary', 'by-channel', 'top-tags', 'daily', 'top-intents'];
-const COST_ROUTES = ['/costs/summary', '/costs/daily', '/costs/by-category', '/costs/by-model', '/costs/rate-cards', '/costs/rate-cards'];
+const COST_ROUTES = ['/costs/summary', '/costs/daily', '/costs/by-category', '/costs/by-model', '/costs/rate-cards', '/costs/rate-cards', '/costs/free-tier', '/costs/budget', '/costs/budget'];
 
 describe('cost endpoints are additive to the five parity read endpoints [R-REP-4]', () => {
   it.each(['/costs/by-vendor', '/costs/models'])('%s is not a route (404)', async (path) => {

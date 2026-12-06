@@ -13,6 +13,8 @@ const base = (overrides: Partial<NewStatusEvent> = {}): NewStatusEvent => ({
   pricingModel: null,
   billable: null,
   country: null,
+  businessNumberId: null,
+  pricingSubtype: null,
   ...overrides,
 });
 

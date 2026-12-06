@@ -7,10 +7,15 @@ import { createIngestConsumer } from './application/streams/createIngestConsumer
 import { AnalyticsUseCases } from './application/use-cases/AnalyticsUseCases';
 import { ImportRateCardUseCase } from './application/use-cases/ImportRateCardUseCase';
 import { CostsUseCases } from './application/use-cases/CostsUseCases';
+import { BudgetUseCase } from './application/use-cases/BudgetUseCase';
+import { FreeTierUseCase } from './application/use-cases/FreeTierUseCase';
+import { UpdateBudgetUseCase } from './application/use-cases/UpdateBudgetUseCase';
+import { PgBudgetSettingsRepository } from './infrastructure/repositories/PgBudgetSettingsRepository';
 import { ModelUsagePricer } from './application/use-cases/ModelUsagePricer';
 import { IngestBatchUseCase } from './application/use-cases/IngestBatchUseCase';
 import { loadEnv } from './infrastructure/config/env';
 import { PgBedrockPriceRepository } from './infrastructure/repositories/PgBedrockPriceRepository';
+import { PgFreeTierRepository } from './infrastructure/repositories/PgFreeTierRepository';
 import { PgMessageEventRepository } from './infrastructure/repositories/PgMessageEventRepository';
 import { PgMetaCostRepository } from './infrastructure/repositories/PgMetaCostRepository';
 import { PgModelUsageRepository } from './infrastructure/repositories/PgModelUsageRepository';
@@ -48,16 +53,21 @@ const bootstrap = async (): Promise<void> => {
   });
   consumer.start();
 
+  const costs = new CostsUseCases(
+    new PgMetaCostRepository(pool),
+    rateCards,
+    new ModelUsagePricer(usageEvents, new PgBedrockPriceRepository(pool)),
+    () => new Date(),
+  );
+  const budgetSettings = new PgBudgetSettingsRepository(pool);
   const app = createApp({
     internalSecret: env.internalSecret,
     jwtSecret: env.jwtSecret,
     analytics: new AnalyticsUseCases(messageEvents, () => new Date()),
-    costs: new CostsUseCases(
-      new PgMetaCostRepository(pool),
-      rateCards,
-      new ModelUsagePricer(usageEvents, new PgBedrockPriceRepository(pool)),
-      () => new Date(),
-    ),
+    costs,
+    freeTier: new FreeTierUseCase(new PgFreeTierRepository(pool), env.freeTier, () => new Date()),
+    budget: new BudgetUseCase(costs, env.budget, () => new Date(), budgetSettings),
+    updateBudget: new UpdateBudgetUseCase(budgetSettings),
     rateCards: { importer: new ImportRateCardUseCase(rateCards, parseRateCardFile), imports: rateCards },
     statusReader: new RedisIngestStatusReader(commands),
   });

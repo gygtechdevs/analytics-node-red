@@ -44,6 +44,8 @@ describe('StatusHandler', () => {
       pricingModel: 'PMP',
       billable: true,
       country: 'AR',
+      businessNumberId: null,
+      pricingSubtype: null,
     });
   });
 

@@ -15,6 +15,8 @@ const COLUMNS = [
   'billable',
   'country',
   'error_codes',
+  'business_number_id',
+  'pricing_subtype',
 ] as const;
 
 const T = 'wa_status_events';
@@ -35,6 +37,8 @@ const MERGE = [
   pricingColumn('pricing_category'),
   pricingColumn('pricing_model'),
   pricingColumn('billable'),
+  pricingColumn('pricing_subtype'),
+  `business_number_id = COALESCE(${T}.business_number_id, EXCLUDED.business_number_id)`,
   `country = CASE WHEN ${TAKE_INCOMING_PRICING} THEN COALESCE(EXCLUDED.country, ${T}.country) ELSE COALESCE(${T}.country, EXCLUDED.country) END`,
   `error_codes = ARRAY(SELECT DISTINCT code FROM unnest(${T}.error_codes || EXCLUDED.error_codes) AS code ORDER BY code)`,
   'updated_at = now()',
@@ -59,7 +63,9 @@ export class PgStatusEventRepository implements StatusEventRepository {
         e.pricingModel,
         e.billable,
         e.country,
-        e.errorCodes
+        e.errorCodes,
+        e.businessNumberId,
+        e.pricingSubtype
       );
       return `(${COLUMNS.map((_, col) => `$${row * COLUMNS.length + col + 1}`).join(', ')})`;
     });

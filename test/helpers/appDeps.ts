@@ -1,3 +1,7 @@
+import { BudgetUseCase } from '../../src/application/use-cases/BudgetUseCase';
+import { FreeTierUseCase } from '../../src/application/use-cases/FreeTierUseCase';
+import { UpdateBudgetUseCase } from '../../src/application/use-cases/UpdateBudgetUseCase';
+import { InMemoryBudgetSettingsRepository } from '../fakes/InMemoryBudgetSettingsRepository';
 import { CostsUseCases } from '../../src/application/use-cases/CostsUseCases';
 import { ImportRateCardUseCase } from '../../src/application/use-cases/ImportRateCardUseCase';
 import type { CostGroup } from '../../src/domain/metaCost';
@@ -24,17 +28,26 @@ export function priceDeps(
 ) {
   const usage = new InMemoryModelUsageRepository();
   void usage.insertMany(model.events ?? []);
+  const costs = new CostsUseCases(
+    new InMemoryMetaCostRepository(groups),
+    repository,
+    new ModelUsagePricer(usage, new InMemoryBedrockPriceRepository(model.prices)),
+    () => TEST_NOW,
+  );
+  const budgetSettings = new InMemoryBudgetSettingsRepository();
   return {
     repository,
     usage,
     deps: {
       rateCards: { importer: new ImportRateCardUseCase(repository, parseRateCardFile), imports: repository },
-      costs: new CostsUseCases(
-        new InMemoryMetaCostRepository(groups),
-        repository,
-        new ModelUsagePricer(usage, new InMemoryBedrockPriceRepository(model.prices)),
+      costs,
+      freeTier: new FreeTierUseCase(
+        { aggregate: async () => [] },
+        { limit: 1000, warningPercent: 80, timeZone: 'America/Argentina/Buenos_Aires' },
         () => TEST_NOW,
       ),
+      budget: new BudgetUseCase(costs, { budgetUsd: null, warningPercent: 80 }, () => TEST_NOW, budgetSettings),
+      updateBudget: new UpdateBudgetUseCase(budgetSettings),
     },
   };
 }

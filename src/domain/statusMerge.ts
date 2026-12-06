@@ -1,6 +1,6 @@
 /**
- * One WhatsApp delivery status. Privacy: only the wamid, status, pricing and the country derived
- * by the gateway. The recipient number never reaches this service.
+ * One WhatsApp delivery status. Privacy: only the wamid, status, pricing, our own business number id
+ * and the country derived by the gateway. The recipient number never reaches this service.
  */
 export interface NewStatusEvent {
   /** Envelope eventId (or stream entry id) of the earliest event merged into this row. */
@@ -18,6 +18,10 @@ export interface NewStatusEvent {
   /** Null = unknown (never read as "free"). */
   billable: boolean | null;
   country: string | null;
+  /** Meta id of our business number that sent the message; null = unknown. */
+  businessNumberId: string | null;
+  /** Meta pricing subtype (e.g. free_tier); part of the pricing block. */
+  pricingSubtype: string | null;
 }
 
 /** failed is terminal; unknown statuses rank 0 so they never overwrite a known one. */
@@ -49,6 +53,8 @@ export function mergeStatus(a: NewStatusEvent, b: NewStatusEvent): NewStatusEven
     pricingModel: pricingFrom.pricingModel,
     billable: pricingFrom.billable,
     country: pricingFrom.country ?? (pricingFrom === a ? b : a).country,
+    businessNumberId: a.businessNumberId ?? b.businessNumberId,
+    pricingSubtype: pricingFrom.pricingSubtype,
   };
 }
 
