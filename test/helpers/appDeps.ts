@@ -1,6 +1,8 @@
 import { BudgetUseCase } from '../../src/application/use-cases/BudgetUseCase';
 import { FreeTierUseCase } from '../../src/application/use-cases/FreeTierUseCase';
 import { UpdateBudgetUseCase } from '../../src/application/use-cases/UpdateBudgetUseCase';
+import { MediosUseCases } from '../../src/application/use-cases/MediosUseCases';
+import { InMemoryMedioRepository } from '../fakes/InMemoryMedioRepository';
 import { InMemoryBudgetSettingsRepository } from '../fakes/InMemoryBudgetSettingsRepository';
 import { CostsUseCases } from '../../src/application/use-cases/CostsUseCases';
 import { ImportRateCardUseCase } from '../../src/application/use-cases/ImportRateCardUseCase';
@@ -41,6 +43,7 @@ export function priceDeps(
     deps: {
       rateCards: { importer: new ImportRateCardUseCase(repository, parseRateCardFile), imports: repository },
       costs,
+      medios: new MediosUseCases(new InMemoryMedioRepository()),
       freeTier: new FreeTierUseCase(
         { aggregate: async () => [] },
         { limit: 1000, warningPercent: 80, timeZone: 'America/Argentina/Buenos_Aires' },

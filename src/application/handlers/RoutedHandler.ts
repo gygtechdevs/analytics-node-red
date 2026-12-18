@@ -4,11 +4,12 @@ import type {
   MessageEventRepository,
   NewMessageEvent,
 } from '../../domain/repositories/MessageEventRepository';
+import { isValidSourceKey } from '../../domain/sourceKey';
 import type { EventHandler, HandlerOutcome, HandlerResult } from './EventHandler';
 
 export const CHANNEL_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 /** Salted SHA-256 hex digest. Anything else (e.g. a raw phone number) is refused. */
-const CONVERSATION_HASH = /^[a-f0-9]{64}$/;
+export const HASH_PATTERN = /^[a-f0-9]{64}$/;
 const OUTCOMES: readonly EventOutcome[] = ['ok', 'no_intent', 'error'];
 const MAX_TAGS = 10;
 const MAX_TAG_LENGTH = 40;
@@ -39,7 +40,7 @@ function parseRouted(envelope: Envelope, now: Date): Parsed {
   if (typeof p.channel !== 'string' || !CHANNEL_PATTERN.test(p.channel)) {
     return fail('channel must match [a-z0-9_-], 1-32 chars');
   }
-  if (typeof p.conversationId !== 'string' || !CONVERSATION_HASH.test(p.conversationId)) {
+  if (typeof p.conversationId !== 'string' || !HASH_PATTERN.test(p.conversationId)) {
     return fail('conversationId must be a 64-char lowercase hex hash');
   }
   if (typeof p.matched !== 'boolean') return fail('matched must be a boolean');
@@ -73,6 +74,10 @@ function parseRouted(envelope: Envelope, now: Date): Parsed {
       occurredAt,
       channel: p.channel,
       channelName,
+      // Additive v1 fields. They only enrich the event, so a bad value is dropped, not dead-lettered.
+      sourceKey: isValidSourceKey(p.channel, p.sourceKey) ? p.sourceKey : null,
+      anonymous: p.anonymous === true,
+      replyKey: typeof p.replyKey === 'string' && HASH_PATTERN.test(p.replyKey) ? p.replyKey : null,
       conversationId: p.conversationId,
       intent,
       matched: p.matched,

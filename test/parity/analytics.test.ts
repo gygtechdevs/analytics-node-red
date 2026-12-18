@@ -27,6 +27,9 @@ const token = jwt.sign({ email: 'u@example.com', permissions: [] }, JWT_SECRET, 
 type Seed = Record<string, unknown>;
 const toEvent = (raw: Seed, index: number): NewMessageEvent => ({
   sourceId: `seed-${index}`,
+  sourceKey: null,
+  anonymous: false,
+  replyKey: null,
   schemaVersion: 1,
   occurredAt: new Date(raw.occurredAt as string),
   channel: raw.channel as string,

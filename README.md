@@ -23,6 +23,47 @@ Stream fields: `type`, `schemaVersion`, `eventId`, `payload` (JSON).
   (raw fields plus `_originalId` and `_reason`) and is acked. Database errors leave the entry pending for
   redelivery; after 50 deliveries it is dead-lettered.
 
+### Medios, anonymous traffic and answered messages
+
+`message.routed` v1 takes three optional fields (migration 008):
+
+- `sourceKey`: stable source of the message. The medio is resolved at read time by `(channel, sourceKey)`: renames
+  and tag changes apply to past events too, a new medio claims the events already stored with its key, and a deleted
+  one leaves them unassigned. Events without a key (all rows before this change) are unassigned.
+- `anonymous`: the caller sent no user id. Each such event is its own session, is left out of unique/recurrent users
+  and of the average duration, and still counts as an interaction.
+- `replyKey`: reply delivery is tracked for this message. It is answered iff a `message.reply` v1 event
+  (`{replyKey, occurredAt}`) with the same key arrived, in any order. Events sharing a `replyKey` are retries of one
+  inbound message and are stored as one row (latest attempt). Events without it keep the outcome-based rule.
+
+Rollout: deploy this service (and run migration 008) before enabling `ANALYTICS_REPLY_EVENTS_ENABLED` in the gateway.
+An older consumer dead-letters `message.reply` as an unknown type.
+
+### End-of-session feedback
+
+`session.feedback` v1 (migration 009):
+
+```json
+{ "feedbackKey": "<64 hex>", "channel": "whatsapp", "sourceKey": "<source>", "conversationId": "<64 hex>",
+  "rating": "positive", "anchorAt": "<ISO>", "occurredAt": "<ISO>" }
+```
+
+Idempotent by `feedbackKey` (the first event with a key wins). `anchorAt` is an instant after the last message of the
+rated session; `occurredAt` is when the user answered. At read time the rating belongs to the session of the latest
+non-anonymous message with the same `(channel, sourceKey, conversationId)` at or before `anchorAt` and less than 24
+hours older. If several ratings land on one session, the latest answer counts.
+
+- `GET /analytics/sessions` and `/analytics/interactions` take `feedback=positive|negative|none`. It selects sessions by
+  their rating; on interactions it selects the interactions that belong to those sessions.
+- Every row of `/analytics/interactions` carries `feedback: {sessions, positive, positivePct, negative, negativePct,
+  none, nonePct}`. These are computed over the **sessions that started** on the row's UTC day, channel and medio (a
+  rating is per session), so `positive + negative + none = sessions` and they are not proportions of `interactions`.
+- Medios carry `feedbackEnabled` (default `false`). The opt-in is published to Redis as `analytics:feedback:sources`
+  (on startup, on every medio change and every 30 s, TTL 10 min) for the gateway to read.
+
+Rollout: deploy this service (and run migration 009) before enabling `ANALYTICS_FEEDBACK_ENABLED` in the gateway. An
+older consumer dead-letters `session.feedback` as an unknown type.
+
 ## Configuration
 
 | Variable | Notes |
@@ -53,6 +94,11 @@ Stream fields: `type`, `schemaVersion`, `eventId`, `payload` (JSON).
   as `models` and `/costs/daily` adds `modelUsd`/`modelUnknown`. Failed Bedrock calls are counted, not billed.
   Events are only produced when the intents service runs with `ANALYTICS_USAGE_EVENTS_ENABLED=true`; do not enable
   it before the gateway forwarder type filter is deployed (otherwise `model.usage` entries reach the old forwarder).
+- `GET /analytics/sessions|interactions?from=&to=&channel=&medio=&condicion=` (any valid JWT). `medio` is a medio id
+  or `unassigned`; `condicion` is one tag of a medio.
+- `GET|POST /analytics/medios`, `PUT|DELETE /analytics/medios/:id` (ADMIN). Body:
+  `{name, channel: "whatsapp"|"web", sourceKey, tags?: string[]}`. `sourceKey` is the `phone_number_id` of one of our
+  WhatsApp business numbers, or the `widgetId` a web client sends. 409 when the name or `(channel, sourceKey)` is taken.
 - `POST /costs/rate-cards?effectiveFrom=YYYY-MM-DD&currency=USD` (ADMIN, body = the XLSX or CSV file,
   max 2 MB, optional `X-File-Name`) imports a Meta "List rates" file: 201 `{importId, rows, sha256}`, 409 for
   the same file + effective date, 422 for an unrecognised layout. `GET /costs/rate-cards` (ADMIN) lists imports.

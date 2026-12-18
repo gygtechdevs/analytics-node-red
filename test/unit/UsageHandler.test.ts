@@ -166,7 +166,7 @@ describe('model.usage through the ingest dispatcher [R-ING-3, S-ING-7]', () => {
       usageEvents: new InMemoryModelUsageRepository(),
       now: () => NOW,
     });
-    expect(Object.keys(registry)).toEqual(['message.routed@1', 'message.status@1', 'model.usage@1']);
+    expect(Object.keys(registry)).toEqual(['message.routed@1', 'message.reply@1', 'message.status@1', 'model.usage@1', 'session.feedback@1']);
     expect(registry['model.usage@1']).toBeInstanceOf(UsageHandler);
   });
 
