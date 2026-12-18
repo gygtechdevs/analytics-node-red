@@ -4,6 +4,9 @@ import { PgMessageEventRepository } from '../../src/infrastructure/repositories/
 
 const event = (sourceId: string): NewMessageEvent => ({
   sourceId,
+  sourceKey: null,
+  anonymous: false,
+  replyKey: null,
   schemaVersion: 1,
   occurredAt: new Date('2026-11-05T10:00:00.000Z'),
   channel: 'whatsapp',
@@ -38,8 +41,8 @@ describe('PgMessageEventRepository.insertMany', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.text).toContain('INSERT INTO message_events');
     expect(calls[0]?.text).toContain('ON CONFLICT (source_id) DO NOTHING');
-    expect(calls[0]?.text).toMatch(/\(\$1, \$2, .*\$13\), \(\$14, /);
-    expect(calls[0]?.values).toHaveLength(26);
+    expect(calls[0]?.text).toMatch(/\(\$1, \$2, .*\$16\), \(\$17, /);
+    expect(calls[0]?.values).toHaveLength(32);
     expect(calls[0]?.values.slice(0, 2)).toEqual(['a', 1]);
   });
 

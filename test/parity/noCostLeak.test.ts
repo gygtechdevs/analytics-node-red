@@ -19,6 +19,8 @@ const app = createApp({
   ...priceDeps().deps,
 });
 const FIVE = ['summary', 'by-channel', 'top-tags', 'daily', 'top-intents'];
+/** Analytics reads added after the cutover; they never existed in intents, so they have no golden. */
+const INSIGHTS = ['sessions', 'interactions'];
 const COST_ROUTES = ['/costs/summary', '/costs/daily', '/costs/by-category', '/costs/by-model', '/costs/rate-cards', '/costs/rate-cards', '/costs/free-tier', '/costs/budget', '/costs/budget'];
 
 describe('cost endpoints are additive to the five parity read endpoints [R-REP-4]', () => {
@@ -26,7 +28,7 @@ describe('cost endpoints are additive to the five parity read endpoints [R-REP-4
     expect((await request(app).get(path).set('Authorization', bearer)).status).toBe(404);
   });
 
-  it.each(FIVE)('/analytics/%s ignores cost-style params and carries no cost fields', async (name) => {
+  it.each([...FIVE, ...INSIGHTS])('/analytics/%s ignores cost-style params and carries no cost fields', async (name) => {
     const plain = await request(app).get(`/analytics/${name}?from=2026-05-10&to=2026-05-12`).set('Authorization', bearer);
     const withCost = await request(app)
       .get(`/analytics/${name}?from=2026-05-10&to=2026-05-12&currency=USD&includeCosts=true&basis=list_rate`)
@@ -36,11 +38,13 @@ describe('cost endpoints are additive to the five parity read endpoints [R-REP-4
     expect(JSON.stringify(plain.body)).not.toMatch(/usd|cost|estimate|price/i);
   });
 
-  it('registers only the five analytics routes plus the cost routes', () => {
+  it('registers only the known analytics routes plus the medio and cost routes', () => {
+    // One entry per method: GET + POST on the collection, PUT + DELETE on the item.
+    const MEDIO_ROUTES = ['/analytics/medios', '/analytics/medios', '/analytics/medios/:id', '/analytics/medios/:id'];
     const walk = (dir: string): string[] =>
       readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? walk(join(dir, f)) : [join(dir, f)]));
     const routeSources = walk(resolve(__dirname, '../../src/interfaces')).map((f) => readFileSync(f, 'utf8')).join('\n');
     const registered = [...routeSources.matchAll(/router\.(?:get|post|put|delete)\('([^']+)'/g)].map((m) => m[1]);
-    expect(registered.sort()).toEqual([...FIVE.map((n) => `/analytics/${n}`), ...COST_ROUTES].sort());
+    expect(registered.sort()).toEqual([...[...FIVE, ...INSIGHTS].map((n) => `/analytics/${n}`), ...COST_ROUTES, ...MEDIO_ROUTES].sort());
   });
 });

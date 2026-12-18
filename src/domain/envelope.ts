@@ -1,11 +1,13 @@
-export const ANALYTICS_EVENT_TYPES = ['message.routed', 'message.status', 'model.usage'] as const;
+export const ANALYTICS_EVENT_TYPES = ['message.routed', 'message.reply', 'message.status', 'model.usage', 'session.feedback'] as const;
 export type AnalyticsEventType = (typeof ANALYTICS_EVENT_TYPES)[number];
 
 /** Schema versions this service can decode, per event type. */
 const SUPPORTED_VERSIONS: Record<AnalyticsEventType, readonly number[]> = {
   'message.routed': [1],
+  'message.reply': [1],
   'message.status': [1],
   'model.usage': [1],
+  'session.feedback': [1],
 };
 
 export interface Envelope {

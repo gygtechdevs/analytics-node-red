@@ -3,9 +3,40 @@ import type {
   DailyRow,
   EventRange,
   EventTotals,
+  FilterOptions,
+  InsightFilter,
+  InteractionGroupRow,
   MessageEventRepository,
+  NewFeedback,
   NewMessageEvent,
+  NewReply,
+  Rating,
+  SessionGroupRow,
+  SessionStats,
 } from '../../src/domain/repositories/MessageEventRepository';
+import { UNASSIGNED_MEDIO } from '../../src/domain/repositories/MessageEventRepository';
+import type { Medio } from '../../src/domain/repositories/MedioRepository';
+import { InMemoryMedioRepository } from './InMemoryMedioRepository';
+import {
+  FEEDBACK_MAX_AGE_MS,
+  SESSION_INACTIVITY_MS,
+  SESSION_LOOKAHEAD_MS,
+  SESSION_LOOKBACK_MS,
+  isAnswered,
+} from '../../src/domain/sessions';
+
+interface Session {
+  channel: string;
+  sourceKey: string | null;
+  conversationId: string;
+  anonymous: boolean;
+  start: Date;
+  end: Date;
+  events: Set<NewMessageEvent>;
+  rating: Rating | null;
+}
+
+const utcDay = (d: Date): string => d.toISOString().slice(0, 10);
 
 const inRange = (event: NewMessageEvent, range: EventRange, useChannel = true): boolean =>
   event.occurredAt >= range.from &&
@@ -26,11 +57,46 @@ export class InMemoryMessageEventRepository implements MessageEventRepository {
   readonly rows = new Map<string, NewMessageEvent>();
   /** When set, insertMany rejects (simulates the database being down). */
   failWith: Error | null = null;
+  readonly replies = new Map<string, Date>();
+
+  readonly feedback = new Map<string, NewFeedback>();
+
+  constructor(private readonly medios = new InMemoryMedioRepository()) {}
+
+  async insertFeedback(ratings: NewFeedback[]): Promise<number> {
+    if (this.failWith) throw this.failWith;
+    let inserted = 0;
+    for (const rating of ratings) {
+      if (this.feedback.has(rating.feedbackKey)) continue;
+      this.feedback.set(rating.feedbackKey, rating);
+      inserted += 1;
+    }
+    return inserted;
+  }
+
+  async insertReplies(replies: NewReply[]): Promise<number> {
+    if (this.failWith) throw this.failWith;
+    let inserted = 0;
+    for (const reply of replies) {
+      if (this.replies.has(reply.replyKey)) continue;
+      this.replies.set(reply.replyKey, reply.deliveredAt);
+      inserted += 1;
+    }
+    return inserted;
+  }
 
   async insertMany(events: NewMessageEvent[]): Promise<number> {
     if (this.failWith) throw this.failWith;
     let inserted = 0;
     for (const event of events) {
+      const attempt = [...this.rows.entries()].find(([, row]) => event.replyKey !== null && row.replyKey === event.replyKey);
+      if (attempt) {
+        const [sourceId, row] = attempt;
+        if (row.occurredAt >= event.occurredAt) continue;
+        this.rows.set(sourceId, { ...event, sourceId });
+        inserted += 1;
+        continue;
+      }
       if (this.rows.has(event.sourceId)) continue;
       this.rows.set(event.sourceId, event);
       inserted += 1;
@@ -46,7 +112,7 @@ export class InMemoryMessageEventRepository implements MessageEventRepository {
     const rows = this.select(range);
     return {
       totalMessages: rows.length,
-      uniqueConversations: new Set(rows.map((e) => e.conversationId)).size,
+      uniqueConversations: new Set(rows.filter((e) => !e.anonymous).map((e) => e.conversationId)).size,
       matchedMessages: rows.filter((e) => e.matched).length,
       errorMessages: rows.filter((e) => e.outcome === 'error').length,
     };
@@ -62,7 +128,7 @@ export class InMemoryMessageEventRepository implements MessageEventRepository {
           channel,
           channelName: named?.channelName ?? null,
           messages: own.length,
-          conversations: new Set(own.map((e) => e.conversationId)).size,
+          conversations: new Set(own.filter((e) => !e.anonymous).map((e) => e.conversationId)).size,
         };
       })
       .sort((a, b) => b.messages - a.messages || a.channel.localeCompare(b.channel));
@@ -80,6 +146,124 @@ export class InMemoryMessageEventRepository implements MessageEventRepository {
       const [date, channel] = k.split('|') as [string, string];
       return { date, channel, count };
     });
+  }
+
+  private medioOf(channel: string, sourceKey: string | null): Medio | null {
+    return this.medios.find(channel, sourceKey);
+  }
+
+  private matches(medio: Medio | null, filter: InsightFilter): boolean {
+    if (filter.medio === UNASSIGNED_MEDIO ? medio !== null : filter.medio !== undefined && medio?.id !== filter.medio) {
+      return false;
+    }
+    return filter.condicion === undefined || (medio?.tags.includes(filter.condicion) ?? false);
+  }
+
+  /** Every session seen in the scan window of `filter`, with its rating. */
+  private sessionsFor(filter: InsightFilter): Session[] {
+    const events = this.select({
+      from: new Date(filter.from.getTime() - SESSION_LOOKBACK_MS),
+      to: new Date(filter.to.getTime() + SESSION_LOOKAHEAD_MS),
+      channel: filter.channel,
+    }).sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+    const open = new Map<string, Session>();
+    const sessions: Session[] = [];
+    for (const e of events) {
+      const key = JSON.stringify([e.channel, e.sourceKey, e.conversationId]);
+      const current = e.anonymous ? undefined : open.get(key);
+      if (current && e.occurredAt.getTime() - current.end.getTime() < SESSION_INACTIVITY_MS) {
+        current.end = e.occurredAt;
+        current.events.add(e);
+        continue;
+      }
+      const session: Session = { channel: e.channel, sourceKey: e.sourceKey, conversationId: e.conversationId, anonymous: e.anonymous, start: e.occurredAt, end: e.occurredAt, events: new Set([e]), rating: null };
+      if (!e.anonymous) open.set(key, session);
+      sessions.push(session);
+    }
+    const ratedAt = new Map<Session, Date>();
+    for (const rating of this.feedback.values()) {
+      const rated = [...this.rows.values()]
+        .filter((e) => !e.anonymous && e.channel === rating.channel && e.sourceKey === rating.sourceKey && e.conversationId === rating.conversationId)
+        .filter((e) => e.occurredAt <= rating.anchorAt && e.occurredAt.getTime() > rating.anchorAt.getTime() - FEEDBACK_MAX_AGE_MS)
+        .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime())[0];
+      const session = rated && sessions.find((s) => s.events.has(rated));
+      if (!session || (ratedAt.get(session)?.getTime() ?? -Infinity) > rating.ratedAt.getTime()) continue;
+      ratedAt.set(session, rating.ratedAt);
+      session.rating = rating.rating;
+    }
+    return sessions;
+  }
+
+  async sessionStats(filter: InsightFilter): Promise<SessionStats> {
+    const matching = this.sessionsFor(filter).filter(
+      (s) =>
+        s.start >= filter.from &&
+        s.start < filter.to &&
+        this.matches(this.medioOf(s.channel, s.sourceKey), filter) &&
+        (filter.feedback === undefined || (s.rating ?? 'none') === filter.feedback),
+    );
+    const byGroup = new Map<string, Session[]>();
+    for (const s of matching) {
+      const medio = this.medioOf(s.channel, s.sourceKey);
+      const key = JSON.stringify([utcDay(s.start), s.channel, medio?.name ?? null, medio?.tags ?? []]);
+      byGroup.set(key, [...(byGroup.get(key) ?? []), s]);
+    }
+    const identified = (own: Session[]) => own.filter((s) => !s.anonymous);
+    const groups: SessionGroupRow[] = [...byGroup.entries()].map(([key, own]) => {
+      const [date, channel, medio, condiciones] = JSON.parse(key) as [string, string, string | null, string[]];
+      const perUser = countBy(identified(own), (s) => s.conversationId);
+      return {
+        date,
+        channel,
+        medio,
+        condiciones,
+        sessions: own.length,
+        anonymousSessions: own.length - identified(own).length,
+        durationMs: own.reduce((sum, s) => sum + (s.end.getTime() - s.start.getTime()), 0),
+        users: perUser.length,
+        uniqueUsers: perUser.filter(([, n]) => n === 1).length,
+        positive: own.filter((s) => s.rating === 'positive').length,
+        negative: own.filter((s) => s.rating === 'negative').length,
+      };
+    });
+    const perUser = countBy(identified(matching), (s) => s.conversationId);
+    return { groups, users: { total: perUser.length, unique: perUser.filter(([, n]) => n === 1).length } };
+  }
+
+  async interactionGroups(filter: InsightFilter): Promise<InteractionGroupRow[]> {
+    const groups = new Map<string, InteractionGroupRow>();
+    const kept =
+      filter.feedback === undefined
+        ? null
+        : new Set(this.sessionsFor(filter).filter((s) => (s.rating ?? 'none') === filter.feedback).flatMap((s) => [...s.events]));
+    for (const e of this.select(filter)) {
+      if (kept && !kept.has(e)) continue;
+      const medio = this.medioOf(e.channel, e.sourceKey);
+      if (!this.matches(medio, filter)) continue;
+      const date = utcDay(e.occurredAt);
+      const key = JSON.stringify([date, e.channel, medio?.name ?? null]);
+      const row = groups.get(key) ?? {
+        date, channel: e.channel, medio: medio?.name ?? null, condiciones: medio?.tags ?? [], interactions: 0, answered: 0,
+      };
+      row.interactions += 1;
+      if (e.replyKey === null ? isAnswered(e) : this.replies.has(e.replyKey)) row.answered += 1;
+      groups.set(key, row);
+    }
+    return [...groups.values()];
+  }
+
+  async filterOptions(range: EventRange): Promise<FilterOptions> {
+    const rows = this.select(range, false);
+    const medios = new Map<string, Medio>();
+    for (const e of rows) {
+      const medio = this.medioOf(e.channel, e.sourceKey);
+      if (medio) medios.set(medio.id, medio);
+    }
+    return {
+      channels: [...new Set(rows.map((e) => e.channel))],
+      medios: [...medios.values()].map(({ id, name }) => ({ id, name })),
+      condiciones: [...new Set([...medios.values()].flatMap((m) => m.tags))],
+    };
   }
 
   async topIntents(range: EventRange, limit: number): Promise<{ intent: string; count: number }[]> {

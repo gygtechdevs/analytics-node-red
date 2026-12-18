@@ -5,6 +5,9 @@ const query = (req: Request): RawQuery => ({
   from: req.query.from,
   to: req.query.to,
   channel: req.query.channel,
+  medio: req.query.medio,
+  condicion: req.query.condicion,
+  feedback: req.query.feedback,
   limit: req.query.limit,
 });
 
@@ -25,6 +28,14 @@ export class AnalyticsController {
 
   daily = async (req: Request, res: Response): Promise<void> => {
     res.status(200).json(await this.analytics.daily(query(req)));
+  };
+
+  sessions = async (req: Request, res: Response): Promise<void> => {
+    res.status(200).json(await this.analytics.sessions(query(req)));
+  };
+
+  interactions = async (req: Request, res: Response): Promise<void> => {
+    res.status(200).json(await this.analytics.interactions(query(req)));
   };
 
   topIntents = async (req: Request, res: Response): Promise<void> => {

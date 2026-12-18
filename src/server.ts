@@ -5,6 +5,9 @@ import { createApp } from './app';
 import { createHandlerRegistry } from './application/handlers/createHandlerRegistry';
 import { createIngestConsumer } from './application/streams/createIngestConsumer';
 import { AnalyticsUseCases } from './application/use-cases/AnalyticsUseCases';
+import { MediosUseCases } from './application/use-cases/MediosUseCases';
+import { PgMedioRepository } from './infrastructure/repositories/PgMedioRepository';
+import { FeedbackSourcesPublisher } from './infrastructure/feedback/FeedbackSourcesPublisher';
 import { ImportRateCardUseCase } from './application/use-cases/ImportRateCardUseCase';
 import { CostsUseCases } from './application/use-cases/CostsUseCases';
 import { BudgetUseCase } from './application/use-cases/BudgetUseCase';
@@ -60,10 +63,14 @@ const bootstrap = async (): Promise<void> => {
     () => new Date(),
   );
   const budgetSettings = new PgBudgetSettingsRepository(pool);
+  const medioRepository = new PgMedioRepository(pool);
+  const feedbackSources = new FeedbackSourcesPublisher(medioRepository, commands);
+  feedbackSources.start();
   const app = createApp({
     internalSecret: env.internalSecret,
     jwtSecret: env.jwtSecret,
     analytics: new AnalyticsUseCases(messageEvents, () => new Date()),
+    medios: new MediosUseCases(medioRepository, () => void feedbackSources.publish()),
     costs,
     freeTier: new FreeTierUseCase(new PgFreeTierRepository(pool), env.freeTier, () => new Date()),
     budget: new BudgetUseCase(costs, env.budget, () => new Date(), budgetSettings),
@@ -77,6 +84,7 @@ const bootstrap = async (): Promise<void> => {
 
   const shutdown = async (): Promise<void> => {
     server.close();
+    feedbackSources.stop();
     await consumer.stop();
     reader.disconnect();
     commands.disconnect();
