@@ -64,6 +64,34 @@ hours older. If several ratings land on one session, the latest answer counts.
 Rollout: deploy this service (and run migration 009) before enabling `ANALYTICS_FEEDBACK_ENABLED` in the gateway. An
 older consumer dead-letters `session.feedback` as an unknown type.
 
+### Advisor handoff events
+
+`handoff.*` v1 (migration 012). One handoff episode is identified by `handoffId`. All events are stored append only and
+assembled at read time, so they may arrive in any order. Idempotent by `eventId`; messages also by `messageKey`.
+
+| type | payload (`?` = optional) |
+|---|---|
+| `handoff.requested` | `handoffId, occurredAt, channel, sourceKey?, conversationId, derivationId?, groupId, intent?, tags?` |
+| `handoff.rejected` | `requestId, occurredAt, channel, sourceKey?, conversationId, reason: out_of_hours\|unavailable` |
+| `handoff.assigned` | `handoffId, occurredAt, groupId?, advisorKey, mode: manual\|auto` |
+| `handoff.first_response` | `handoffId, occurredAt, advisorKey` |
+| `handoff.transferred` | `handoffId, newHandoffId, occurredAt, groupId` |
+| `handoff.closed` | `handoffId, occurredAt, resolution: finished` |
+| `handoff.expired` | `handoffId, occurredAt` |
+| `handoff.message` | `messageKey, occurredAt, channel, sourceKey?, conversationId, sender: client\|advisor` |
+
+Validation (a failure dead-letters the entry):
+
+- Ids (`handoffId`, `newHandoffId`, `requestId`, `groupId`, `advisorKey`): `[A-Za-z0-9_.:-]`, 1-128 chars. `messageKey`
+  is the same without `.`, so a raw WhatsApp message id (which encodes a phone number) is refused.
+- `occurredAt`: ISO-8601 instant with a timezone. `conversationId`: 64-char lowercase hex. `channel`: as in
+  `message.routed`. `intent`: up to 120 chars. `tags`: up to 10 strings of 1-40 chars.
+- An unusable `sourceKey` or `derivationId` is dropped, not dead-lettered. Unknown fields are ignored.
+
+No phone numbers, names, message content or free-text reasons are accepted or stored.
+
+Rollout: deploy this service (and run migration 012) before the gateway and the back publish `handoff.*`.
+
 ## Configuration
 
 | Variable | Notes |
