@@ -26,6 +26,12 @@ export const SESSION_LOOKAHEAD_MS = 24 * 60 * 60 * 1000;
 export const FEEDBACK_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /**
+ * Handoff traffic without a source key takes the one of the latest bot message of its conversation,
+ * looking back at most this long.
+ */
+export const HANDOFF_SOURCE_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+
+/**
  * Rule for UNTRACKED events only (no replyKey: historical rows, or reply tracking off). Tracked
  * events are answered iff their reply was delivered.
  *

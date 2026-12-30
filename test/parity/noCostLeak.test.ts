@@ -20,7 +20,7 @@ const app = createApp({
 });
 const FIVE = ['summary', 'by-channel', 'top-tags', 'daily', 'top-intents'];
 /** Analytics reads added after the cutover; they never existed in intents, so they have no golden. */
-const INSIGHTS = ['sessions', 'interactions'];
+const INSIGHTS = ['sessions', 'interactions', 'handoffs'];
 const COST_ROUTES = ['/costs/summary', '/costs/daily', '/costs/by-category', '/costs/by-model', '/costs/rate-cards', '/costs/rate-cards', '/costs/free-tier', '/costs/budget', '/costs/budget'];
 
 describe('cost endpoints are additive to the five parity read endpoints [R-REP-4]', () => {

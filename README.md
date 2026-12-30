@@ -92,6 +92,39 @@ No phone numbers, names, message content or free-text reasons are accepted or st
 
 Rollout: deploy this service (and run migration 012) before the gateway and the back publish `handoff.*`.
 
+### Handoff metrics
+
+- `GET /analytics/sessions` rows carry `transferredSessions` (sessions with at least one accepted advisor request) and
+  `transferredRate` (`transferredSessions / sessions`, 0-1, 4 decimals). Transfers and rejections do not count.
+- Messages exchanged with an advisor keep a session going (they count towards its duration) but never open one and are
+  never interactions. A request or message without `sourceKey` takes the one of the conversation's latest bot message.
+- `GET /analytics/handoffs?from=&to=&channel=&medio=&condicion=` (any valid JWT):
+
+```jsonc
+{
+  "totals": {
+    "requested": 2,
+    "rejected": { "total": 2, "out_of_hours": 1, "unavailable": 1 },
+    "assigned": 2, "firstResponded": 1, "closed": 1, "expired": 1, "transfers": 1,
+    "waitingToAssign": { "p50": 90, "p90": 114 },   // seconds, null without samples
+    "firstResponse": { "p50": 30, "p90": 30 },
+    "handlingTime": { "p50": 450, "p90": 570 },
+    "advisorMessages": 2, "clientMessages": 1, "recontact24h": 1
+  },
+  "byIntent": [{ "intent": "reclamo", "requested": 1, "assigned": 2, "closed": 1, "expired": 0, "transfers": 1 }],
+  "byGroup": [{ "groupId": "sales", "requested": 1, "transfersIn": 1, "assigned": 1, "closed": 1, "expired": 1,
+                "waitingToAssign": { "p50": 120, "p90": 120 } }],
+  "byHour": [{ "hour": 0, "requested": 0, "rejected": 0 }]  // always 24 entries, America/Argentina/Buenos_Aires
+}
+```
+
+  - The range (UTC days) selects requests by their `occurredAt`, and their episodes keep every later event, including
+    transfers. Rejections and messages are selected by their own `occurredAt`.
+  - `requested` and `rejected` count customer requests; everything else counts episodes, transfers included.
+  - `waitingToAssign`: request or transfer to assignment. `firstResponse`: assignment to first response.
+    `handlingTime`: assignment to close or transfer.
+  - `recontact24h`: closed episodes whose conversation requested an advisor again (accepted or rejected) within 24 hours.
+
 ## Configuration
 
 | Variable | Notes |
@@ -124,6 +157,7 @@ Rollout: deploy this service (and run migration 012) before the gateway and the 
   it before the gateway forwarder type filter is deployed (otherwise `model.usage` entries reach the old forwarder).
 - `GET /analytics/sessions|interactions?from=&to=&channel=&medio=&condicion=` (any valid JWT). `medio` is a medio id
   or `unassigned`; `condicion` is one tag of a medio.
+- `GET /analytics/handoffs` advisor handoff metrics (any valid JWT), see Handoff metrics.
 - `GET|POST /analytics/medios`, `PUT|DELETE /analytics/medios/:id` (ADMIN). Body:
   `{name, channel: "whatsapp"|"web", sourceKey, tags?: string[]}`. `sourceKey` is the `phone_number_id` of one of our
   WhatsApp business numbers, or the `widgetId` a web client sends. 409 when the name or `(channel, sourceKey)` is taken.

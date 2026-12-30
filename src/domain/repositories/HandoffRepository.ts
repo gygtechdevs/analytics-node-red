@@ -1,3 +1,5 @@
+import type { InsightFilter } from './MessageEventRepository';
+
 export type HandoffRejectionReason = 'out_of_hours' | 'unavailable';
 export type HandoffAssignmentMode = 'manual' | 'auto';
 export type HandoffSender = 'client' | 'advisor';
@@ -49,7 +51,39 @@ export interface NewHandoffMessage extends HandoffEventBase, HandoffOrigin {
   sender: HandoffSender;
 }
 
+/** A range plus the optional channel, medio and condicion filters. Feedback does not apply. */
+export type HandoffFilter = Omit<InsightFilter, 'feedback'>;
+
+/** One episode of a chain that started with an accepted request. */
+export interface HandoffEpisode {
+  /** Created by a transfer: not a new customer request. */
+  isTransfer: boolean;
+  /** The request, or the transfer that created the episode. */
+  startedAt: Date;
+  groupId: string;
+  /** Intent of the request that started the chain. */
+  intent: string | null;
+  assignedAt: Date | null;
+  firstResponseAt: Date | null;
+  closedAt: Date | null;
+  transferredAt: Date | null;
+  expiredAt: Date | null;
+  /** Closed, and the conversation asked for an advisor again within the recontact window. */
+  recontacted: boolean;
+}
+
+export interface HandoffRejection {
+  occurredAt: Date;
+  reason: HandoffRejectionReason;
+}
+
 export interface HandoffRepository {
+  /** Episodes of the chains requested in [from, to), with all their later facts. Unordered. */
+  episodes(filter: HandoffFilter): Promise<HandoffEpisode[]>;
+  /** Requests rejected in [from, to). Unordered. */
+  rejections(filter: HandoffFilter): Promise<HandoffRejection[]>;
+  /** Messages exchanged in [from, to) while an advisor controlled the conversation. */
+  messageCounts(filter: HandoffFilter): Promise<Record<HandoffSender, number>>;
   /** Inserts new facts, ignoring sourceIds already stored. Returns how many were inserted. */
   insertEvents(events: NewHandoffEvent[]): Promise<number>;
   /** Inserts new messages, ignoring messageKeys or sourceIds already stored. */

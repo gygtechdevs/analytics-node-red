@@ -4,6 +4,7 @@ import { Pool } from 'pg';
 import { createApp } from './app';
 import { createHandlerRegistry } from './application/handlers/createHandlerRegistry';
 import { createIngestConsumer } from './application/streams/createIngestConsumer';
+import { HandoffUseCases } from './application/use-cases/HandoffUseCases';
 import { AnalyticsUseCases } from './application/use-cases/AnalyticsUseCases';
 import { MediosUseCases } from './application/use-cases/MediosUseCases';
 import { PgMedioRepository } from './infrastructure/repositories/PgMedioRepository';
@@ -72,6 +73,7 @@ const bootstrap = async (): Promise<void> => {
     internalSecret: env.internalSecret,
     jwtSecret: env.jwtSecret,
     analytics: new AnalyticsUseCases(messageEvents, () => new Date()),
+    handoffs: new HandoffUseCases(handoffEvents, () => new Date()),
     medios: new MediosUseCases(medioRepository, () => void feedbackSources.publish()),
     costs,
     freeTier: new FreeTierUseCase(new PgFreeTierRepository(pool), env.freeTier, () => new Date()),
