@@ -76,8 +76,8 @@ assembled at read time, so they may arrive in any order. Idempotent by `eventId`
 | `handoff.assigned` | `handoffId, occurredAt, groupId?, advisorKey, mode: manual\|auto` |
 | `handoff.first_response` | `handoffId, occurredAt, advisorKey` |
 | `handoff.transferred` | `handoffId, newHandoffId, occurredAt, groupId` |
-| `handoff.closed` | `handoffId, occurredAt, resolution: finished` |
-| `handoff.expired` | `handoffId, occurredAt` |
+| `handoff.closed` | `handoffId, occurredAt, resolution: finished\\|live_unavailable` |
+| `handoff.expired` | `handoffId, occurredAt, reason?: live_unavailable` (omit for a queue timeout, never null) |
 | `handoff.message` | `messageKey, occurredAt, channel, sourceKey?, conversationId, sender: client\|advisor` |
 
 Validation (a failure dead-letters the entry):
@@ -109,7 +109,8 @@ Rollout: deploy this service (and run migration 012) before the gateway and the 
     "waitingToAssign": { "p50": 90, "p90": 114 },   // seconds, null without samples
     "firstResponse": { "p50": 30, "p90": 30 },
     "handlingTime": { "p50": 450, "p90": 570 },
-    "advisorMessages": 2, "clientMessages": 1, "recontact24h": 1
+    "advisorMessages": 2, "clientMessages": 1, "recontact24h": 1,
+    "liveUnavailable": { "closed": 0, "expired": 0 }
   },
   "byIntent": [{ "intent": "reclamo", "requested": 1, "assigned": 2, "closed": 1, "expired": 0, "transfers": 1 }],
   "byGroup": [{ "groupId": "sales", "requested": 1, "transfersIn": 1, "assigned": 1, "closed": 1, "expired": 1,
@@ -123,6 +124,9 @@ Rollout: deploy this service (and run migration 012) before the gateway and the 
   - `requested` and `rejected` count customer requests; everything else counts episodes, transfers included.
   - `waitingToAssign`: request or transfer to assignment. `firstResponse`: assignment to first response.
     `handlingTime`: assignment to close or transfer.
+  - `liveUnavailable`: episodes cut short because Live was unavailable, while in service (`closed`) or queued
+    (`expired`). They are not in `closed`, `expired`, `handlingTime` or `recontact24h`, nor in the breakdowns' `closed`
+    and `expired`.
   - `recontact24h`: closed episodes whose conversation requested an advisor again (accepted or rejected) within 24 hours.
 
 ## Configuration

@@ -202,6 +202,7 @@ function runSuite(name: string, setup: () => Promise<Repos>) {
           advisorMessages: 0,
           clientMessages: 0,
           recontact24h: 0,
+          liveUnavailable: { closed: 0, expired: 0 },
         },
         byIntent: [],
         byGroup: [],
@@ -243,6 +244,7 @@ function runSuite(name: string, setup: () => Promise<Repos>) {
         advisorMessages: 2,
         clientMessages: 1,
         recontact24h: 1,
+        liveUnavailable: { closed: 0, expired: 0 },
       });
     });
 
@@ -281,6 +283,27 @@ function runSuite(name: string, setup: () => Promise<Repos>) {
         requested('h3', at('12:00:00'), { conversationId: BOB }),
       ]);
       expect(res.body.totals.recontact24h).toBe(0);
+    });
+
+    it('reports episodes cut short because Live was unavailable apart from closed and expired ones', async () => {
+      const res = await handoffs([
+        requested('h1', at('10:00:00')),
+        assigned('h1', at('10:01:00')),
+        ['handoff.closed', { handoffId: 'h1', occurredAt: at('10:05:00'), resolution: 'live_unavailable' }],
+        requested('h2', at('11:00:00')),
+        ['handoff.expired', { handoffId: 'h2', occurredAt: at('11:05:00'), reason: 'live_unavailable' }],
+      ]);
+      expect(res.body.totals).toMatchObject({
+        requested: 2,
+        assigned: 1,
+        closed: 0,
+        expired: 0,
+        handlingTime: none,
+        recontact24h: 0,
+        liveUnavailable: { closed: 1, expired: 1 },
+      });
+      expect(res.body.byIntent).toMatchObject([{ assigned: 1, closed: 0, expired: 0 }]);
+      expect(res.body.byGroup).toMatchObject([{ assigned: 1, closed: 0, expired: 0 }]);
     });
 
     it('filters by channel, medio and condicion', async () => {

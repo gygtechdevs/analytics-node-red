@@ -3,6 +3,8 @@ import type { InsightFilter } from './MessageEventRepository';
 export type HandoffRejectionReason = 'out_of_hours' | 'unavailable';
 export type HandoffAssignmentMode = 'manual' | 'auto';
 export type HandoffSender = 'client' | 'advisor';
+/** Set on a close or expiry forced because the Live service was unavailable; null otherwise. */
+export type HandoffInterruption = 'live_unavailable' | null;
 
 interface HandoffEventBase {
   /** Idempotency key (envelope eventId, or the stream entry id). */
@@ -41,8 +43,8 @@ export type NewHandoffEvent = HandoffEventBase &
       }
     | { type: 'first_response'; handoffId: string; advisorKey: string }
     | { type: 'transferred'; handoffId: string; newHandoffId: string; groupId: string }
-    | { type: 'closed'; handoffId: string }
-    | { type: 'expired'; handoffId: string }
+    | { type: 'closed'; handoffId: string; reason: HandoffInterruption }
+    | { type: 'expired'; handoffId: string; reason: HandoffInterruption }
   );
 
 /** One message exchanged while an advisor controlled the conversation. No content. */
@@ -65,9 +67,15 @@ export interface HandoffEpisode {
   intent: string | null;
   assignedAt: Date | null;
   firstResponseAt: Date | null;
+  /** Normal close: finished by the advisor. */
   closedAt: Date | null;
   transferredAt: Date | null;
+  /** Normal expiry: queue timeout. */
   expiredAt: Date | null;
+  /** Cut short while in service because Live was unavailable. Not in `closedAt`. */
+  liveUnavailableClosed: boolean;
+  /** Cut short while queued because Live was unavailable. Not in `expiredAt`. */
+  liveUnavailableExpired: boolean;
   /** Closed, and the conversation asked for an advisor again within the recontact window. */
   recontacted: boolean;
 }

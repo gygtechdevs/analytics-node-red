@@ -29,8 +29,8 @@ describe.skipIf(!url)('real Postgres: handoff ingestion', () => {
       { ...base, sourceId: '3', type: 'assigned' as const, handoffId: 'h1', groupId: null, advisorKey: 'a1', mode: 'auto' as const },
       { ...base, sourceId: '4', type: 'first_response' as const, handoffId: 'h1', advisorKey: 'a1' },
       { ...base, sourceId: '5', type: 'transferred' as const, handoffId: 'h1', newHandoffId: 'h2', groupId: 'g2' },
-      { ...base, sourceId: '6', type: 'closed' as const, handoffId: 'h2' },
-      { ...base, sourceId: '7', type: 'expired' as const, handoffId: 'h3' },
+      { ...base, sourceId: '6', type: 'closed' as const, handoffId: 'h2', reason: null },
+      { ...base, sourceId: '7', type: 'expired' as const, handoffId: 'h3', reason: 'live_unavailable' as const },
     ];
     expect(await repository.insertEvents(events)).toBe(7);
     expect(await repository.insertEvents(events)).toBe(0);

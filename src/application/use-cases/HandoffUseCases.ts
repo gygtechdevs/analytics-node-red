@@ -104,6 +104,10 @@ export class HandoffUseCases {
         advisorMessages: messages.advisor,
         clientMessages: messages.client,
         recontact24h: episodes.filter((e) => e.recontacted).length,
+        liveUnavailable: {
+          closed: episodes.filter((e) => e.liveUnavailableClosed).length,
+          expired: episodes.filter((e) => e.liveUnavailableExpired).length,
+        },
       },
       byIntent: byIntent(episodes),
       byGroup: byGroup(episodes),

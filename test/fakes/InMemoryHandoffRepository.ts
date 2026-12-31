@@ -65,9 +65,14 @@ export class InMemoryHandoffRepository implements HandoffRepository {
     return [...this.events.values()].filter((e): e is Of<T> => e.type === type);
   }
 
+  private interrupted(type: 'closed' | 'expired', handoffId: string): boolean {
+    return this.ofType(type).some((e) => e.handoffId === handoffId && e.reason !== null);
+  }
+
+  /** Closes and expiries with a reason are left out, as in the SQL. */
   private earliest(type: 'assigned' | 'first_response' | 'closed' | 'transferred' | 'expired', handoffId: string): Date | null {
     const times = this.ofType(type)
-      .filter((e) => e.handoffId === handoffId)
+      .filter((e) => e.handoffId === handoffId && !('reason' in e && e.reason !== null))
       .map((e) => e.occurredAt.getTime());
     return times.length === 0 ? null : new Date(Math.min(...times));
   }
@@ -93,6 +98,8 @@ export class InMemoryHandoffRepository implements HandoffRepository {
           closedAt,
           transferredAt: this.earliest('transferred', handoffId),
           expiredAt: this.earliest('expired', handoffId),
+          liveUnavailableClosed: this.interrupted('closed', handoffId),
+          liveUnavailableExpired: this.interrupted('expired', handoffId),
           recontacted:
             closedAt !== null &&
             attempts.some(

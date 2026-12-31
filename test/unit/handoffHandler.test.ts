@@ -74,6 +74,17 @@ describe('handoff.* v1', () => {
     expect(stored(repository)[0]).toMatchObject({ sourceKey: null, derivationId: null });
   });
 
+  it.each<[string, Record<string, unknown>, string | null]>([
+    ['handoff.closed', {}, null],
+    ['handoff.closed', { resolution: 'live_unavailable' }, 'live_unavailable'],
+    ['handoff.expired', {}, null],
+    ['handoff.expired', { reason: 'live_unavailable' }, 'live_unavailable'],
+  ])('%s %o is stored with reason %s', async (type, over, reason) => {
+    const { repository, result } = await run(type, [{ ...VALID[type], ...over }]);
+    expect(result.outcomes[0]?.outcome).toBe('ack');
+    expect(stored(repository)[0]).toMatchObject({ reason });
+  });
+
   it('dedupes messages by messageKey, not only by eventId', async () => {
     const { result } = await run('handoff.message', [VALID['handoff.message']!, VALID['handoff.message']!]);
     expect(result.inserted).toBe(1);
@@ -101,6 +112,8 @@ describe('handoff.* v1', () => {
     ['handoff.transferred', 'missing groupId', { groupId: undefined }],
     ['handoff.closed', 'unknown resolution', { resolution: 'abandoned' }],
     ['handoff.expired', 'missing handoffId', { handoffId: undefined }],
+    ['handoff.expired', 'unknown reason', { reason: 'timeout' }],
+    ['handoff.expired', 'null reason', { reason: null }],
     ['handoff.message', 'a WhatsApp message id as key', { messageKey: 'wamid.HBgNNTQ5' }],
     ['handoff.message', 'unknown sender', { sender: 'bot' }],
     ['handoff.message', 'raw conversation id', { conversationId: '5491155556666' }],

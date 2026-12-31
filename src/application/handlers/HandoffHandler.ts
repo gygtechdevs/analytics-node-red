@@ -122,15 +122,19 @@ const PARSERS: Record<Exclude<HandoffEventType, 'handoff.message'>, EventParser>
     check(newHandoffId !== handoffId, 'newHandoffId must differ from handoffId');
     return { type: 'transferred', sourceId, occurredAt: occurredAt(p), handoffId, newHandoffId, groupId: id(p, 'groupId') };
   },
-  'handoff.closed': (p, sourceId) => {
-    oneOf(p, 'resolution', ['finished']);
-    return { type: 'closed', sourceId, occurredAt: occurredAt(p), handoffId: id(p, 'handoffId') };
-  },
+  'handoff.closed': (p, sourceId) => ({
+    type: 'closed',
+    sourceId,
+    occurredAt: occurredAt(p),
+    handoffId: id(p, 'handoffId'),
+    reason: oneOf(p, 'resolution', ['finished', 'live_unavailable']) === 'finished' ? null : 'live_unavailable',
+  }),
   'handoff.expired': (p, sourceId) => ({
     type: 'expired',
     sourceId,
     occurredAt: occurredAt(p),
     handoffId: id(p, 'handoffId'),
+    reason: p.reason === undefined ? null : oneOf<'live_unavailable'>(p, 'reason', ['live_unavailable']),
   }),
 };
 

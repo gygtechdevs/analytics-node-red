@@ -26,7 +26,8 @@ const FILTERED = `${MEDIO_JOIN}
 
 /**
  * `chain` walks the transfers from every selected request (UNION stops a cycle). Each fact of an
- * episode is its earliest event of that type.
+ * episode is its earliest event of that type; a close or expiry with a `reason` (Live unavailable) is
+ * only flagged.
  */
 const EPISODES = `WITH RECURSIVE roots AS (
     SELECT DISTINCT ON (h.handoff_id) h.handoff_id, h.occurred_at, h.channel, h.conversation_id, h.group_id, h.intent
@@ -44,6 +45,7 @@ const EPISODES = `WITH RECURSIVE roots AS (
   )
   SELECT c.is_transfer AS "isTransfer", c.started_at AS "startedAt", c.group_id AS "groupId", r.intent,
          f."assignedAt", f."firstResponseAt", f."closedAt", f."transferredAt", f."expiredAt",
+         f."liveUnavailableClosed", f."liveUnavailableExpired",
          EXISTS (
            SELECT 1
              FROM handoff_events again
@@ -58,9 +60,11 @@ const EPISODES = `WITH RECURSIVE roots AS (
    CROSS JOIN LATERAL (
          SELECT min(occurred_at) FILTER (WHERE type = 'assigned') AS "assignedAt",
                 min(occurred_at) FILTER (WHERE type = 'first_response') AS "firstResponseAt",
-                min(occurred_at) FILTER (WHERE type = 'closed') AS "closedAt",
+                min(occurred_at) FILTER (WHERE type = 'closed' AND reason IS NULL) AS "closedAt",
                 min(occurred_at) FILTER (WHERE type = 'transferred') AS "transferredAt",
-                min(occurred_at) FILTER (WHERE type = 'expired') AS "expiredAt"
+                min(occurred_at) FILTER (WHERE type = 'expired' AND reason IS NULL) AS "expiredAt",
+                coalesce(bool_or(type = 'closed' AND reason IS NOT NULL), false) AS "liveUnavailableClosed",
+                coalesce(bool_or(type = 'expired' AND reason IS NOT NULL), false) AS "liveUnavailableExpired"
            FROM handoff_events
           WHERE handoff_id = c.handoff_id
    ) f`;
