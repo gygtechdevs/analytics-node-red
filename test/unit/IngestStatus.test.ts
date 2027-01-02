@@ -1,3 +1,4 @@
+import { InMemoryHandoffRepository } from '../fakes/InMemoryHandoffRepository';
 import { describe, expect, it } from 'vitest';
 import { createHandlerRegistry } from '../../src/application/handlers/createHandlerRegistry';
 import type { StreamEntry } from '../../src/application/ports/IStreamBus';
@@ -30,7 +31,7 @@ const setup = () => {
   const statusEvents = new InMemoryStatusEventRepository();
   const useCase = new IngestBatchUseCase({
     bus,
-    handlers: createHandlerRegistry({
+    handlers: createHandlerRegistry({ handoffEvents: new InMemoryHandoffRepository(),
       messageEvents: new InMemoryMessageEventRepository(),
       statusEvents,
       usageEvents: new InMemoryModelUsageRepository(),

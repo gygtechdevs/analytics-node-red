@@ -7,26 +7,14 @@ import type {
   SessionStats,
 } from '../../domain/repositories/MessageEventRepository';
 import {
-  FEEDBACK_FILTERS,
-  UNASSIGNED_MEDIO,
-  type FeedbackFilter,
   type SessionGroupRow,
 } from '../../domain/repositories/MessageEventRepository';
-import { CHANNEL_PATTERN } from '../handlers/RoutedHandler';
-import { MAX_TAG_LENGTH, MEDIO_ID } from './MediosUseCases';
-import { DAY_MS, resolveDateWindow, type DateWindow } from '../dates';
+import { DAY_MS } from '../dates';
+import { parseInsightWindow, parseWindow, type RawQuery, type Window } from '../insightQuery';
 
 export const MAX_LIMIT = 50;
 
-export interface RawQuery {
-  from?: unknown;
-  to?: unknown;
-  channel?: unknown;
-  medio?: unknown;
-  condicion?: unknown;
-  feedback?: unknown;
-  limit?: unknown;
-}
+export type { RawQuery };
 
 const pct = (part: number, total: number): number => (total === 0 ? 0 : round((part / total) * 100, 2));
 
@@ -80,10 +68,6 @@ const sessionTotals = (stats: SessionStats) => {
   return { sessions, avgDurationSeconds: timed === 0 ? 0 : Math.round(durationMs / timed / 1000) };
 };
 
-interface Window extends DateWindow {
-  channel?: string | undefined;
-}
-
 const round = (value: number, digits: number): number => {
   const f = 10 ** digits;
   return Math.round(value * f) / f;
@@ -94,18 +78,6 @@ export class AnalyticsUseCases {
     private readonly repository: MessageEventRepository,
     private readonly now: () => Date,
   ) {}
-
-  private window(query: RawQuery): Window {
-    const { start, end, days } = resolveDateWindow(query, this.now());
-    let channel: string | undefined;
-    if (query.channel !== undefined && query.channel !== '') {
-      if (typeof query.channel !== 'string' || !CHANNEL_PATTERN.test(query.channel)) {
-        throw new ApplicationError('channel is invalid', 400);
-      }
-      channel = query.channel;
-    }
-    return { start, end, days, channel };
-  }
 
   private limit(query: RawQuery, fallback: number): number {
     if (query.limit === undefined || query.limit === '') return fallback;
@@ -121,7 +93,7 @@ export class AnalyticsUseCases {
   }
 
   async summary(query: RawQuery) {
-    const w = this.window(query);
+    const w = parseWindow(query, this.now());
     const previous: EventRange = {
       from: new Date(w.start.getTime() - w.days * DAY_MS),
       to: w.start,
@@ -142,11 +114,11 @@ export class AnalyticsUseCases {
   }
 
   byChannel(query: RawQuery) {
-    return this.repository.byChannel(this.range(this.window(query)));
+    return this.repository.byChannel(this.range(parseWindow(query, this.now())));
   }
 
   async topTags(query: RawQuery) {
-    const w = this.window(query);
+    const w = parseWindow(query, this.now());
     const limit = this.limit(query, 3);
     const [rows, totals] = await Promise.all([
       this.repository.topTags(this.range(w), limit),
@@ -160,7 +132,7 @@ export class AnalyticsUseCases {
   }
 
   async daily(query: RawQuery) {
-    const w = this.window(query);
+    const w = parseWindow(query, this.now());
     const rows = await this.repository.daily(this.range(w));
     const channels = new Set<string>(['whatsapp', 'web', ...rows.map((r) => r.channel)]);
     const days = new Map<string, Record<string, number>>();
@@ -179,39 +151,8 @@ export class AnalyticsUseCases {
     }));
   }
 
-  private insightWindow(query: RawQuery) {
-    const w = this.window(query);
-    let medio: string | undefined;
-    if (query.medio !== undefined && query.medio !== '') {
-      if (typeof query.medio !== 'string' || (query.medio !== UNASSIGNED_MEDIO && !MEDIO_ID.test(query.medio))) {
-        throw new ApplicationError('medio is invalid', 400);
-      }
-      medio = query.medio;
-    }
-    let condicion: string | undefined;
-    if (query.condicion !== undefined && query.condicion !== '') {
-      if (typeof query.condicion !== 'string' || query.condicion.length > MAX_TAG_LENGTH || /[\u0000-\u001f]/.test(query.condicion)) {
-        throw new ApplicationError('condicion is invalid', 400);
-      }
-      condicion = query.condicion;
-    }
-    let feedback: FeedbackFilter | undefined;
-    if (query.feedback !== undefined && query.feedback !== '') {
-      if (!(FEEDBACK_FILTERS as readonly unknown[]).includes(query.feedback)) {
-        throw new ApplicationError(`feedback must be one of ${FEEDBACK_FILTERS.join(', ')}`, 400);
-      }
-      feedback = query.feedback as FeedbackFilter;
-    }
-    const current: InsightFilter = { from: w.start, to: w.end, channel: w.channel, medio, condicion, feedback };
-    const previous: InsightFilter = { ...current, from: new Date(w.start.getTime() - w.days * DAY_MS), to: w.start };
-    const dates = Array.from({ length: w.days }, (_, i) =>
-      new Date(w.start.getTime() + i * DAY_MS).toISOString().slice(0, 10),
-    );
-    return { current, previous, dates };
-  }
-
   async sessions(query: RawQuery) {
-    const { current, previous, dates } = this.insightWindow(query);
+    const { current, previous, dates } = parseInsightWindow(query, this.now());
     const [stats, prevStats, options] = await Promise.all([
       this.repository.sessionStats(current),
       this.repository.sessionStats(previous),
@@ -250,13 +191,15 @@ export class AnalyticsUseCases {
         sessions: g.sessions,
         uniquePct: pct(g.uniqueUsers, g.users),
         recurrentPct: pct(g.users - g.uniqueUsers, g.users),
+        transferredSessions: g.transferredSessions,
+        transferredRate: g.sessions === 0 ? 0 : round(g.transferredSessions / g.sessions, 4),
       })),
       options: sortedOptions(options),
     };
   }
 
   async interactions(query: RawQuery) {
-    const { current, previous, dates } = this.insightWindow(query);
+    const { current, previous, dates } = parseInsightWindow(query, this.now());
     const [groups, prevGroups, stats, prevStats, options] = await Promise.all([
       this.repository.interactionGroups(current),
       this.repository.interactionGroups(previous),
@@ -301,7 +244,7 @@ export class AnalyticsUseCases {
   }
 
   topIntents(query: RawQuery) {
-    const w = this.window(query);
+    const w = parseWindow(query, this.now());
     return this.repository.topIntents(this.range(w), this.limit(query, 10));
   }
 }

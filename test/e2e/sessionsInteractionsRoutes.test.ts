@@ -207,10 +207,10 @@ function runSuite(
         ev('2026-06-09T14:00:00Z', 'n', unassigned),
       ]);
       expect(res.body.rows).toEqual([
-        { date: '2026-06-08', channel: 'web', medio: 'Web chat', condiciones: [], sessions: 1, uniquePct: 100, recurrentPct: 0 },
-        { date: '2026-06-08', channel: 'whatsapp', medio: 'WhatsApp', condiciones: [], sessions: 3, uniquePct: 50, recurrentPct: 50 },
-        { date: '2026-06-09', channel: 'whatsapp', medio: 'WhatsApp', condiciones: [], sessions: 1, uniquePct: 100, recurrentPct: 0 },
-        { date: '2026-06-09', channel: 'whatsapp', medio: null, condiciones: [], sessions: 1, uniquePct: 100, recurrentPct: 0 },
+        { date: '2026-06-08', channel: 'web', medio: 'Web chat', condiciones: [], sessions: 1, uniquePct: 100, recurrentPct: 0, transferredSessions: 0, transferredRate: 0 },
+        { date: '2026-06-08', channel: 'whatsapp', medio: 'WhatsApp', condiciones: [], sessions: 3, uniquePct: 50, recurrentPct: 50, transferredSessions: 0, transferredRate: 0 },
+        { date: '2026-06-09', channel: 'whatsapp', medio: 'WhatsApp', condiciones: [], sessions: 1, uniquePct: 100, recurrentPct: 0, transferredSessions: 0, transferredRate: 0 },
+        { date: '2026-06-09', channel: 'whatsapp', medio: null, condiciones: [], sessions: 1, uniquePct: 100, recurrentPct: 0, transferredSessions: 0, transferredRate: 0 },
       ]);
     });
 
@@ -258,7 +258,7 @@ function runSuite(
         medios: [{ name: 'Ventas', channel: 'whatsapp', sourceKey: '111111', tags: ['cliente', 'vip'] }],
       });
       expect(res.body.rows).toEqual([
-        { date: '2026-06-08', channel: 'whatsapp', medio: 'Ventas', condiciones: ['cliente', 'vip'], sessions: 1, uniquePct: 100, recurrentPct: 0 },
+        { date: '2026-06-08', channel: 'whatsapp', medio: 'Ventas', condiciones: ['cliente', 'vip'], sessions: 1, uniquePct: 100, recurrentPct: 0, transferredSessions: 0, transferredRate: 0 },
       ]);
     });
 
@@ -327,7 +327,7 @@ function runSuite(
         const res = await sessions(events());
         expect(res.body.users).toEqual({ total: 1, unique: 1, recurrent: 0, uniquePct: 100, recurrentPct: 0 });
         expect(res.body.rows).toEqual([
-          { date: '2026-06-08', channel: 'web', medio: 'Web chat', condiciones: [], sessions: 4, uniquePct: 100, recurrentPct: 0 },
+          { date: '2026-06-08', channel: 'web', medio: 'Web chat', condiciones: [], sessions: 4, uniquePct: 100, recurrentPct: 0, transferredSessions: 0, transferredRate: 0 },
         ]);
       });
 

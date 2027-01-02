@@ -14,13 +14,13 @@ import type {
   SessionGroupRow,
   SessionStats,
 } from '../../domain/repositories/MessageEventRepository';
-import { UNASSIGNED_MEDIO } from '../../domain/repositories/MessageEventRepository';
 import {
   FEEDBACK_MAX_AGE_MS,
   SESSION_INACTIVITY_MS,
   SESSION_LOOKAHEAD_MS,
   SESSION_LOOKBACK_MS,
 } from '../../domain/sessions';
+import { handoffSourceKey, medioFilter } from './pgFilters';
 
 const COLUMNS = [
   'source_id',
@@ -45,23 +45,33 @@ const COLUMNS = [
 const WHERE = `occurred_at >= $1 AND occurred_at < $2 AND ($3::text IS NULL OR channel = $3)`;
 const params = (range: EventRange): unknown[] => [range.from, range.to, range.channel ?? null];
 
-/** Predicate over the LEFT JOINed `medios m`: optional medio (id or `unassigned`) and tag. */
-const medioFilter = (medio: string, condicion: string): string =>
-  `(${medio}::text IS NULL OR (${medio} = '${UNASSIGNED_MEDIO}' AND m.id IS NULL) OR m.id::text = ${medio})
-   AND (${condicion}::text IS NULL OR ${condicion} = ANY(m.tags))`;
-
 /**
  * CTEs ending in `sessions` (one row per session, with its rating or NULL) and `numbered` (one row
  * per event, with its session). $1/$2 = scan bounds, $3 = channel, $4 = inactivity (s).
  * A session belongs to one source key, hence to one medio. An event without a user id is a session
  * of its own (partitioned by row id) and identifies nobody. A rating is attached to the latest
  * message at or before its anchor (see migration 009); the latest rating of a session wins.
+ * Advisor requests and human messages have no id: they keep a session going but never open one (a
+ * session needs a bot event), and a session holding a request is `transferred`.
  */
 const SESSION_CTES = `events AS (
          SELECT id, occurred_at, channel, source_key, conversation_id, anonymous,
-                CASE WHEN anonymous THEN 'anonymous:' || id ELSE conversation_id END AS session_key
+                CASE WHEN anonymous THEN 'anonymous:' || id ELSE conversation_id END AS session_key,
+                false AS requested
            FROM message_events
           WHERE ${WHERE}
+          UNION ALL
+         SELECT NULL, h.occurred_at, h.channel, ${handoffSourceKey('h')}, h.conversation_id, false,
+                h.conversation_id, h.requested
+           FROM (
+                SELECT occurred_at, channel, source_key, conversation_id, false AS requested
+                  FROM handoff_messages
+                 WHERE ${WHERE}
+                 UNION ALL
+                SELECT occurred_at, channel, source_key, conversation_id, true
+                  FROM handoff_events
+                 WHERE type = 'requested' AND ${WHERE}
+           ) h
        ),
        gaps AS (
          SELECT *,
@@ -102,10 +112,12 @@ const SESSION_CTES = `events AS (
                 n.anonymous,
                 min(n.occurred_at) AS started_at,
                 extract(epoch FROM max(n.occurred_at) - min(n.occurred_at)) * 1000 AS duration_ms,
-                (array_agg(f.rating ORDER BY f.rated_at DESC) FILTER (WHERE f.rating IS NOT NULL))[1] AS rating
+                (array_agg(f.rating ORDER BY f.rated_at DESC) FILTER (WHERE f.rating IS NOT NULL))[1] AS rating,
+                bool_or(n.requested) AS transferred
            FROM numbered n
            LEFT JOIN rated_events f ON f.id = n.id
           GROUP BY n.channel, n.source_key, n.session_key, n.session_no, n.conversation_id, n.anonymous
+         HAVING count(n.id) > 0
        )`;
 
 const scanParams = (filter: InsightFilter): unknown[] => [
@@ -309,7 +321,8 @@ export class PgMessageEventRepository implements MessageEventRepository {
                 conversation_id, anonymous,
                 count(*) AS sessions, sum(duration_ms) AS duration_ms,
                 count(*) FILTER (WHERE rating = 'positive') AS positive,
-                count(*) FILTER (WHERE rating = 'negative') AS negative
+                count(*) FILTER (WHERE rating = 'negative') AS negative,
+                count(*) FILTER (WHERE transferred) AS transferred
            FROM matching
           GROUP BY 1, 2, 3, 4, 5, 6
        ),
@@ -320,6 +333,7 @@ export class PgMessageEventRepository implements MessageEventRepository {
                 sum(duration_ms)::float8 AS "durationMs",
                 sum(positive)::int AS positive,
                 sum(negative)::int AS negative,
+                sum(transferred)::int AS "transferredSessions",
                 (count(*) FILTER (WHERE NOT anonymous))::int AS users,
                 (count(*) FILTER (WHERE NOT anonymous AND sessions = 1))::int AS "uniqueUsers"
            FROM per_group_user

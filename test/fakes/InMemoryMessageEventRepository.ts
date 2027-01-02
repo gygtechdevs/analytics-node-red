@@ -16,6 +16,7 @@ import type {
 } from '../../src/domain/repositories/MessageEventRepository';
 import { UNASSIGNED_MEDIO } from '../../src/domain/repositories/MessageEventRepository';
 import type { Medio } from '../../src/domain/repositories/MedioRepository';
+import { InMemoryHandoffRepository } from './InMemoryHandoffRepository';
 import { InMemoryMedioRepository } from './InMemoryMedioRepository';
 import {
   FEEDBACK_MAX_AGE_MS,
@@ -34,6 +35,18 @@ interface Session {
   end: Date;
   events: Set<NewMessageEvent>;
   rating: Rating | null;
+  transferred: boolean;
+}
+
+/** A bot event, or advisor traffic (`bot` is null) that only keeps a session going. */
+interface Activity {
+  channel: string;
+  sourceKey: string | null;
+  conversationId: string;
+  anonymous: boolean;
+  occurredAt: Date;
+  bot: NewMessageEvent | null;
+  requested: boolean;
 }
 
 const utcDay = (d: Date): string => d.toISOString().slice(0, 10);
@@ -61,7 +74,30 @@ export class InMemoryMessageEventRepository implements MessageEventRepository {
 
   readonly feedback = new Map<string, NewFeedback>();
 
-  constructor(private readonly medios = new InMemoryMedioRepository()) {}
+  constructor(
+    private readonly medios = new InMemoryMedioRepository(),
+    private readonly handoffs = new InMemoryHandoffRepository(medios),
+  ) {
+    handoffs.botEvents = () => [...this.rows.values()];
+  }
+
+  private handoffActivity(range: EventRange): Activity[] {
+    const rows = [
+      ...[...this.handoffs.messages.values()].map((m) => ({ ...m, requested: false })),
+      ...[...this.handoffs.events.values()].flatMap((e) => (e.type === 'requested' ? [{ ...e, requested: true }] : [])),
+    ];
+    return rows
+      .filter((r) => r.occurredAt >= range.from && r.occurredAt < range.to && (!range.channel || r.channel === range.channel))
+      .map((r) => ({
+        channel: r.channel,
+        sourceKey: this.handoffs.sourceKeyOf(r),
+        conversationId: r.conversationId,
+        anonymous: false,
+        occurredAt: r.occurredAt,
+        bot: null,
+        requested: r.requested,
+      }));
+  }
 
   async insertFeedback(ratings: NewFeedback[]): Promise<number> {
     if (this.failWith) throw this.failWith;
@@ -161,25 +197,31 @@ export class InMemoryMessageEventRepository implements MessageEventRepository {
 
   /** Every session seen in the scan window of `filter`, with its rating. */
   private sessionsFor(filter: InsightFilter): Session[] {
-    const events = this.select({
+    const range = {
       from: new Date(filter.from.getTime() - SESSION_LOOKBACK_MS),
       to: new Date(filter.to.getTime() + SESSION_LOOKAHEAD_MS),
       channel: filter.channel,
-    }).sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+    };
+    const activity: Activity[] = [
+      ...this.select(range).map((bot) => ({ ...bot, bot, requested: false })),
+      ...this.handoffActivity(range),
+    ].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
     const open = new Map<string, Session>();
-    const sessions: Session[] = [];
-    for (const e of events) {
-      const key = JSON.stringify([e.channel, e.sourceKey, e.conversationId]);
-      const current = e.anonymous ? undefined : open.get(key);
-      if (current && e.occurredAt.getTime() - current.end.getTime() < SESSION_INACTIVITY_MS) {
-        current.end = e.occurredAt;
-        current.events.add(e);
-        continue;
+    const all: Session[] = [];
+    for (const a of activity) {
+      const key = JSON.stringify([a.channel, a.sourceKey, a.conversationId]);
+      let session = a.anonymous ? undefined : open.get(key);
+      if (!session || a.occurredAt.getTime() - session.end.getTime() >= SESSION_INACTIVITY_MS) {
+        const { channel, sourceKey, conversationId, anonymous, occurredAt: start } = a;
+        session = { channel, sourceKey, conversationId, anonymous, start, end: start, events: new Set(), rating: null, transferred: false };
+        if (!anonymous) open.set(key, session);
+        all.push(session);
       }
-      const session: Session = { channel: e.channel, sourceKey: e.sourceKey, conversationId: e.conversationId, anonymous: e.anonymous, start: e.occurredAt, end: e.occurredAt, events: new Set([e]), rating: null };
-      if (!e.anonymous) open.set(key, session);
-      sessions.push(session);
+      session.end = a.occurredAt;
+      session.transferred ||= a.requested;
+      if (a.bot) session.events.add(a.bot);
     }
+    const sessions = all.filter((s) => s.events.size > 0);
     const ratedAt = new Map<Session, Date>();
     for (const rating of this.feedback.values()) {
       const rated = [...this.rows.values()]
@@ -224,6 +266,7 @@ export class InMemoryMessageEventRepository implements MessageEventRepository {
         uniqueUsers: perUser.filter(([, n]) => n === 1).length,
         positive: own.filter((s) => s.rating === 'positive').length,
         negative: own.filter((s) => s.rating === 'negative').length,
+        transferredSessions: own.filter((s) => s.transferred).length,
       };
     });
     const perUser = countBy(identified(matching), (s) => s.conversationId);

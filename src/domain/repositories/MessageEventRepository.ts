@@ -112,6 +112,8 @@ export interface SessionGroupRow {
   /** Sessions of the group rated positive / negative. The rest have no feedback. */
   positive: number;
   negative: number;
+  /** Sessions of the group with at least one accepted advisor request. */
+  transferredSessions: number;
 }
 
 export interface SessionStats {

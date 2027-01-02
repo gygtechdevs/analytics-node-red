@@ -1,8 +1,10 @@
+import type { HandoffRepository } from '../../domain/repositories/HandoffRepository';
 import type { MessageEventRepository } from '../../domain/repositories/MessageEventRepository';
 import type { ModelUsageRepository } from '../../domain/repositories/ModelUsageRepository';
 import type { StatusEventRepository } from '../../domain/repositories/StatusEventRepository';
 import type { EventHandler } from './EventHandler';
 import { FeedbackHandler } from './FeedbackHandler';
+import { createHandoffHandlers } from './HandoffHandler';
 import { ReplyHandler } from './ReplyHandler';
 import { RoutedHandler } from './RoutedHandler';
 import { StatusHandler } from './StatusHandler';
@@ -12,6 +14,7 @@ export interface HandlerDeps {
   messageEvents: MessageEventRepository;
   statusEvents: StatusEventRepository;
   usageEvents: ModelUsageRepository;
+  handoffEvents: HandoffRepository;
   now: () => Date;
 }
 
@@ -23,5 +26,6 @@ export function createHandlerRegistry(deps: HandlerDeps): Record<string, EventHa
     'message.status@1': new StatusHandler(deps.statusEvents, deps.now),
     'model.usage@1': new UsageHandler(deps.usageEvents, deps.now),
     'session.feedback@1': new FeedbackHandler(deps.messageEvents),
+    ...createHandoffHandlers(deps.handoffEvents),
   };
 }

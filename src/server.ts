@@ -4,6 +4,7 @@ import { Pool } from 'pg';
 import { createApp } from './app';
 import { createHandlerRegistry } from './application/handlers/createHandlerRegistry';
 import { createIngestConsumer } from './application/streams/createIngestConsumer';
+import { HandoffUseCases } from './application/use-cases/HandoffUseCases';
 import { AnalyticsUseCases } from './application/use-cases/AnalyticsUseCases';
 import { MediosUseCases } from './application/use-cases/MediosUseCases';
 import { PgMedioRepository } from './infrastructure/repositories/PgMedioRepository';
@@ -18,6 +19,7 @@ import { ModelUsagePricer } from './application/use-cases/ModelUsagePricer';
 import { IngestBatchUseCase } from './application/use-cases/IngestBatchUseCase';
 import { loadEnv } from './infrastructure/config/env';
 import { PgBedrockPriceRepository } from './infrastructure/repositories/PgBedrockPriceRepository';
+import { PgHandoffRepository } from './infrastructure/repositories/PgHandoffRepository';
 import { PgFreeTierRepository } from './infrastructure/repositories/PgFreeTierRepository';
 import { PgMessageEventRepository } from './infrastructure/repositories/PgMessageEventRepository';
 import { PgMetaCostRepository } from './infrastructure/repositories/PgMetaCostRepository';
@@ -44,9 +46,10 @@ const bootstrap = async (): Promise<void> => {
   const statusEvents = new PgStatusEventRepository(pool);
   const usageEvents = new PgModelUsageRepository(pool);
   const rateCards = new PgRateCardRepository(pool);
+  const handoffEvents = new PgHandoffRepository(pool);
   const useCase = new IngestBatchUseCase({
     bus,
-    handlers: createHandlerRegistry({ messageEvents, statusEvents, usageEvents, now: () => new Date() }),
+    handlers: createHandlerRegistry({ messageEvents, statusEvents, usageEvents, handoffEvents, now: () => new Date() }),
   });
   const consumer = createIngestConsumer({
     bus,
@@ -70,6 +73,7 @@ const bootstrap = async (): Promise<void> => {
     internalSecret: env.internalSecret,
     jwtSecret: env.jwtSecret,
     analytics: new AnalyticsUseCases(messageEvents, () => new Date()),
+    handoffs: new HandoffUseCases(handoffEvents, () => new Date()),
     medios: new MediosUseCases(medioRepository, () => void feedbackSources.publish()),
     costs,
     freeTier: new FreeTierUseCase(new PgFreeTierRepository(pool), env.freeTier, () => new Date()),

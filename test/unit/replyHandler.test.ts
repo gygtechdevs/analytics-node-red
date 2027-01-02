@@ -1,3 +1,4 @@
+import { InMemoryHandoffRepository } from '../fakes/InMemoryHandoffRepository';
 import { describe, expect, it } from 'vitest';
 import { createHandlerRegistry } from '../../src/application/handlers/createHandlerRegistry';
 import { ReplyHandler } from '../../src/application/handlers/ReplyHandler';
@@ -18,7 +19,7 @@ describe('message.reply', () => {
   it('is a supported envelope type and has a handler', () => {
     const parsed = parseEnvelope({ id: '1-0', fields: { type: 'message.reply', schemaVersion: '1', payload: '{}' } });
     expect(parsed.ok).toBe(true);
-    const registry = createHandlerRegistry({
+    const registry = createHandlerRegistry({ handoffEvents: new InMemoryHandoffRepository(),
       messageEvents: new InMemoryMessageEventRepository(),
       statusEvents: {} as never,
       usageEvents: {} as never,

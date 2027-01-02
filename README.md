@@ -64,6 +64,71 @@ hours older. If several ratings land on one session, the latest answer counts.
 Rollout: deploy this service (and run migration 009) before enabling `ANALYTICS_FEEDBACK_ENABLED` in the gateway. An
 older consumer dead-letters `session.feedback` as an unknown type.
 
+### Advisor handoff events
+
+`handoff.*` v1 (migration 012). One handoff episode is identified by `handoffId`. All events are stored append only and
+assembled at read time, so they may arrive in any order. Idempotent by `eventId`; messages also by `messageKey`.
+
+| type | payload (`?` = optional) |
+|---|---|
+| `handoff.requested` | `handoffId, occurredAt, channel, sourceKey?, conversationId, derivationId?, groupId, intent?, tags?` |
+| `handoff.rejected` | `requestId, occurredAt, channel, sourceKey?, conversationId, reason: out_of_hours\|unavailable` |
+| `handoff.assigned` | `handoffId, occurredAt, groupId?, advisorKey, mode: manual\|auto` |
+| `handoff.first_response` | `handoffId, occurredAt, advisorKey` |
+| `handoff.transferred` | `handoffId, newHandoffId, occurredAt, groupId` |
+| `handoff.closed` | `handoffId, occurredAt, resolution: finished\\|live_unavailable` |
+| `handoff.expired` | `handoffId, occurredAt, reason?: live_unavailable` (omit for a queue timeout, never null) |
+| `handoff.message` | `messageKey, occurredAt, channel, sourceKey?, conversationId, sender: client\|advisor` |
+
+Validation (a failure dead-letters the entry):
+
+- Ids (`handoffId`, `newHandoffId`, `requestId`, `groupId`, `advisorKey`): `[A-Za-z0-9_.:-]`, 1-128 chars. `messageKey`
+  is the same without `.`, so a raw WhatsApp message id (which encodes a phone number) is refused.
+- `occurredAt`: ISO-8601 instant with a timezone. `conversationId`: 64-char lowercase hex. `channel`: as in
+  `message.routed`. `intent`: up to 120 chars. `tags`: up to 10 strings of 1-40 chars.
+- An unusable `sourceKey` or `derivationId` is dropped, not dead-lettered. Unknown fields are ignored.
+
+No phone numbers, names, message content or free-text reasons are accepted or stored.
+
+Rollout: deploy this service (and run migration 012) before the gateway and the back publish `handoff.*`.
+
+### Handoff metrics
+
+- `GET /analytics/sessions` rows carry `transferredSessions` (sessions with at least one accepted advisor request) and
+  `transferredRate` (`transferredSessions / sessions`, 0-1, 4 decimals). Transfers and rejections do not count.
+- Messages exchanged with an advisor keep a session going (they count towards its duration) but never open one and are
+  never interactions. A request or message without `sourceKey` takes the one of the conversation's latest bot message.
+- `GET /analytics/handoffs?from=&to=&channel=&medio=&condicion=` (any valid JWT):
+
+```jsonc
+{
+  "totals": {
+    "requested": 2,
+    "rejected": { "total": 2, "out_of_hours": 1, "unavailable": 1 },
+    "assigned": 2, "firstResponded": 1, "closed": 1, "expired": 1, "transfers": 1,
+    "waitingToAssign": { "p50": 90, "p90": 114 },   // seconds, null without samples
+    "firstResponse": { "p50": 30, "p90": 30 },
+    "handlingTime": { "p50": 450, "p90": 570 },
+    "advisorMessages": 2, "clientMessages": 1, "recontact24h": 1,
+    "liveUnavailable": { "closed": 0, "expired": 0 }
+  },
+  "byIntent": [{ "intent": "reclamo", "requested": 1, "assigned": 2, "closed": 1, "expired": 0, "transfers": 1 }],
+  "byGroup": [{ "groupId": "sales", "requested": 1, "transfersIn": 1, "assigned": 1, "closed": 1, "expired": 1,
+                "waitingToAssign": { "p50": 120, "p90": 120 } }],
+  "byHour": [{ "hour": 0, "requested": 0, "rejected": 0 }]  // always 24 entries, America/Argentina/Buenos_Aires
+}
+```
+
+  - The range (UTC days) selects requests by their `occurredAt`, and their episodes keep every later event, including
+    transfers. Rejections and messages are selected by their own `occurredAt`.
+  - `requested` and `rejected` count customer requests; everything else counts episodes, transfers included.
+  - `waitingToAssign`: request or transfer to assignment. `firstResponse`: assignment to first response.
+    `handlingTime`: assignment to close or transfer.
+  - `liveUnavailable`: episodes cut short because Live was unavailable, while in service (`closed`) or queued
+    (`expired`). They are not in `closed`, `expired`, `handlingTime` or `recontact24h`, nor in the breakdowns' `closed`
+    and `expired`.
+  - `recontact24h`: closed episodes whose conversation requested an advisor again (accepted or rejected) within 24 hours.
+
 ## Configuration
 
 | Variable | Notes |
@@ -96,6 +161,7 @@ older consumer dead-letters `session.feedback` as an unknown type.
   it before the gateway forwarder type filter is deployed (otherwise `model.usage` entries reach the old forwarder).
 - `GET /analytics/sessions|interactions?from=&to=&channel=&medio=&condicion=` (any valid JWT). `medio` is a medio id
   or `unassigned`; `condicion` is one tag of a medio.
+- `GET /analytics/handoffs` advisor handoff metrics (any valid JWT), see Handoff metrics.
 - `GET|POST /analytics/medios`, `PUT|DELETE /analytics/medios/:id` (ADMIN). Body:
   `{name, channel: "whatsapp"|"web", sourceKey, tags?: string[]}`. `sourceKey` is the `phone_number_id` of one of our
   WhatsApp business numbers, or the `widgetId` a web client sends. 409 when the name or `(channel, sourceKey)` is taken.

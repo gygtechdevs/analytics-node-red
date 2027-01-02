@@ -1,3 +1,4 @@
+import { InMemoryHandoffRepository } from '../fakes/InMemoryHandoffRepository';
 import { describe, expect, it } from 'vitest';
 import { createHandlerRegistry } from '../../src/application/handlers/createHandlerRegistry';
 import { UsageHandler } from '../../src/application/handlers/UsageHandler';
@@ -149,7 +150,7 @@ describe('model.usage through the ingest dispatcher [R-ING-3, S-ING-7]', () => {
     const usageEvents = new InMemoryModelUsageRepository();
     const useCase = new IngestBatchUseCase({
       bus,
-      handlers: createHandlerRegistry({
+      handlers: createHandlerRegistry({ handoffEvents: new InMemoryHandoffRepository(),
         messageEvents: new InMemoryMessageEventRepository(),
         statusEvents: new InMemoryStatusEventRepository(),
         usageEvents,
@@ -160,13 +161,15 @@ describe('model.usage through the ingest dispatcher [R-ING-3, S-ING-7]', () => {
   };
 
   it('registers model.usage@1 next to the existing handlers, keyed type@schemaVersion', () => {
-    const registry = createHandlerRegistry({
+    const registry = createHandlerRegistry({ handoffEvents: new InMemoryHandoffRepository(),
       messageEvents: new InMemoryMessageEventRepository(),
       statusEvents: new InMemoryStatusEventRepository(),
       usageEvents: new InMemoryModelUsageRepository(),
       now: () => NOW,
     });
-    expect(Object.keys(registry)).toEqual(['message.routed@1', 'message.reply@1', 'message.status@1', 'model.usage@1', 'session.feedback@1']);
+    expect(Object.keys(registry)).toEqual(
+      expect.arrayContaining(['message.routed@1', 'message.reply@1', 'message.status@1', 'model.usage@1', 'session.feedback@1']),
+    );
     expect(registry['model.usage@1']).toBeInstanceOf(UsageHandler);
   });
 

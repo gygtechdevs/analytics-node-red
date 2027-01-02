@@ -6,11 +6,13 @@ import type { BudgetUseCase } from './application/use-cases/BudgetUseCase';
 import type { FreeTierUseCase } from './application/use-cases/FreeTierUseCase';
 import type { UpdateBudgetUseCase } from './application/use-cases/UpdateBudgetUseCase';
 import type { AnalyticsUseCases } from './application/use-cases/AnalyticsUseCases';
+import type { HandoffUseCases } from './application/use-cases/HandoffUseCases';
 import type { CostsUseCases } from './application/use-cases/CostsUseCases';
 import type { MediosUseCases } from './application/use-cases/MediosUseCases';
 import type { ImportRateCardUseCase } from './application/use-cases/ImportRateCardUseCase';
 import type { RateCardRepository } from './domain/repositories/RateCardRepository';
 import { AnalyticsController } from './interfaces/http/controllers/AnalyticsController';
+import { HandoffController } from './interfaces/http/controllers/HandoffController';
 import { MediosController } from './interfaces/http/controllers/MediosController';
 import { createMediosRoutes } from './interfaces/http/routes/mediosRoutes';
 import { createAuthMiddleware } from './interfaces/http/middlewares/authMiddleware';
@@ -28,6 +30,8 @@ export interface AppDeps {
   /** HS256 secret shared with auth-service (AUTH_JWT_SECRET); verifies the read endpoints' JWT. */
   jwtSecret: string;
   analytics: AnalyticsUseCases;
+  /** GET /analytics/handoffs. */
+  handoffs: Pick<HandoffUseCases, 'summary'>;
   /** ADMIN-only CRUD under /analytics/medios. */
   medios: MediosUseCases;
   /** Cost reads (/costs/summary, /costs/daily, /costs/by-category, /costs/by-model). */
@@ -70,7 +74,9 @@ export function createApp(deps: AppDeps): Express {
   });
 
   const authenticate = createAuthMiddleware(deps.jwtSecret);
-  app.use(createAnalyticsRoutes(new AnalyticsController(deps.analytics), authenticate));
+  app.use(
+    createAnalyticsRoutes(new AnalyticsController(deps.analytics), new HandoffController(deps.handoffs), authenticate),
+  );
   app.use(createMediosRoutes(new MediosController(deps.medios), authenticate));
   app.use(
     createCostRoutes(
